@@ -580,6 +580,7 @@ export interface StoreSkillItem {
 }
 
 export interface StoreMarketplaceManifest {
+  offline?: boolean;
   schemaVersion: number;
   name: string;
   repo: string;

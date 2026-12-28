@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { listInstalledSkills } from "../electron/codeRunner";
 import {
   SkillStoreClient,
@@ -18,6 +18,7 @@ import type { StoreSkillItem } from "../src/lib/types";
 const tmpDirs: string[] = [];
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   while (tmpDirs.length > 0) {
     fs.rmSync(tmpDirs.pop()!, { recursive: true, force: true });
   }
@@ -28,6 +29,36 @@ function sha256(text: string): string {
 }
 
 describe("skillStore security & installation", () => {
+  it("keeps the official catalog and matching previews across restarts for browsing only", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tavi-catalog-"));
+    tmpDirs.push(dir);
+    const text = "# Reviewed skill";
+    const manifest = {
+      repo: "mibuchik/tavi-skills", branch: "main", categories: [],
+      skills: [{ path: "skills/demo", files: [{ path: "SKILL.md", sha256: sha256(text) }] }],
+    };
+    const fetcher: BinaryFetcher = async url => ({
+      ok: true, status: 200, bytes: Buffer.from(url.endsWith("SKILL.md") ? text : JSON.stringify(manifest)),
+    });
+    const online = new SkillStoreClient(dir);
+    await online.browseMarketplace({ fetcher });
+    await online.previewSkill({ skillPath: "skills/demo", fetcher });
+
+    const offline = new SkillStoreClient(dir);
+    const unavailable: BinaryFetcher = async () => { throw new Error("offline"); };
+    const request = { fetcher: unavailable };
+    expect(await offline.browseMarketplace(request)).toEqual({ ...manifest, offline: true });
+    expect(await offline.previewSkill({ ...request, skillPath: "skills/demo" })).toEqual({ content: text });
+    await expect(offline.fetchMarketplace(request)).rejects.toThrow("offline");
+    await expect(offline.browseMarketplace({ ...request, branch: "dev" })).rejects.toThrow("offline");
+    await expect(offline.browseMarketplace({ ...request, repo: "other/skills" })).rejects.toThrow("offline");
+    fs.writeFileSync(path.join(dir, sha256(text) + ".md"), "corrupt");
+    await expect(offline.previewSkill({ ...request, skillPath: "skills/demo" })).rejects.toThrow("offline");
+    expect(await offline.browseMarketplace({ fetcher, force: true })).toEqual(manifest);
+    fs.writeFileSync(path.join(dir, "marketplace.json"), "{broken");
+    await expect(new SkillStoreClient(dir).browseMarketplace(request)).rejects.toThrow("offline");
+  });
+
   it("validates repo specs, branches, skill IDs and blocks path traversal", () => {
     expect(normalizeRepoSpec("mibuchik/tavi-skills")).toBe("mibuchik/tavi-skills");
     expect(normalizeRepoSpec("https://github.com/mibuchik/tavi-skills.git")).toBe("mibuchik/tavi-skills");
@@ -48,16 +79,67 @@ describe("skillStore security & installation", () => {
     expect(() => resolveSafeSubpath(root, "a\\b")).toThrow();
   });
 
-  it("downloads multi-file skills with SHA-256 verification, records metadata, and uninstalls cleanly", async () => {
+  it("loads and caches the renamed registry through the Contents API when raw DNS fails", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockRejectedValueOnce(new Error("getaddrinfo ENOTFOUND raw.githubusercontent.com"))
+      .mockResolvedValueOnce(Response.json({ categories: [], skills: [{ id: "skill-router" }] }));
+    vi.stubGlobal("fetch", fetch);
+    const client = new SkillStoreClient();
+    const manifest = await client.fetchMarketplace({ repo: "mibuchik/xall-skills", force: true });
+    expect(manifest.skills[0].id).toBe("skill-router");
+    expect(fetch).toHaveBeenNthCalledWith(1,
+      expect.stringMatching(/^https:\/\/raw\.githubusercontent\.com\/mibuchik\/tavi-skills\/main\/marketplace\.json\?t=\d+$/),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(fetch).toHaveBeenNthCalledWith(2,
+      expect.stringMatching(/^https:\/\/api\.github\.com\/repos\/mibuchik\/tavi-skills\/contents\/marketplace\.json\?ref=main&t=\d+$/),
+      expect.objectContaining({
+        cache: "no-store",
+        headers: expect.objectContaining({ Accept: "application/vnd.github.raw+json" }),
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(await client.fetchMarketplace({})).toBe(manifest);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("falls back on HTTP errors without changing the preview repository, branch or path", async () => {
+    const fetcher = vi.fn<BinaryFetcher>()
+      .mockResolvedValueOnce({ ok: false, status: 503, bytes: new Uint8Array() })
+      .mockResolvedValueOnce({ ok: true, status: 200, bytes: Buffer.from("# Навык") });
+    const preview = await new SkillStoreClient().previewSkill({
+      repo: "custom/skills", branch: "feature/new", skillPath: "skills/my skill", fetcher,
+    });
+    expect(preview.content).toBe("# Навык");
+    expect(fetcher).toHaveBeenLastCalledWith(
+      "https://api.github.com/repos/custom/skills/contents/skills/my%20skill/SKILL.md?ref=feature%2Fnew",
+    );
+  });
+
+  it("does not cache an invalid manifest from either endpoint", async () => {
+    const fetcher = vi.fn<BinaryFetcher>()
+      .mockResolvedValueOnce({ ok: true, status: 200, bytes: Buffer.from("<html>error</html>") })
+      .mockResolvedValueOnce({ ok: true, status: 200, bytes: Buffer.from("{}") })
+      .mockResolvedValueOnce({ ok: true, status: 200, bytes: Buffer.from('{"categories":[],"skills":[]}') });
+    const client = new SkillStoreClient();
+    await expect(client.fetchMarketplace({ fetcher })).rejects.toThrow("Invalid marketplace.json schema");
+    await expect(client.fetchMarketplace({ fetcher })).resolves.toEqual({ categories: [], skills: [] });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(["raw", "api"])("verifies SHA-256, records metadata and uninstalls multi-file skills via %s", async (source) => {
     const globalRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tavi-store-global-"));
     tmpDirs.push(globalRoot);
 
     const skillMd = "---\nname: skill-router\ndescription: Recommended router\n---\n# Skill Router\n";
     const helperTxt = "helper-data=1\n";
 
-    const remoteMap: Record<string, string> = {
+    const remoteMap: Record<string, string> = source === "raw" ? {
       "https://raw.githubusercontent.com/mibuchik/tavi-skills/main/skills/skill-router/SKILL.md": skillMd,
       "https://raw.githubusercontent.com/mibuchik/tavi-skills/main/skills/skill-router/references/map.txt": helperTxt,
+    } : {
+      "https://api.github.com/repos/mibuchik/tavi-skills/contents/skills/skill-router/SKILL.md?ref=main": skillMd,
+      "https://api.github.com/repos/mibuchik/tavi-skills/contents/skills/skill-router/references/map.txt?ref=main": helperTxt,
     };
 
     const fetcher: BinaryFetcher = async (url) => {

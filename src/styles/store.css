@@ -97,7 +97,8 @@
 .store-card-foot { padding-top: 9px; }
 .store-file-meta { font: 11.5px/1.4 var(--font-sans); color: var(--text-muted); display: inline-flex; gap: 5px; align-items: center; }
 .store-card .store-action-btn { background: transparent; color: var(--accent); border-color: var(--accent-border); }
-.store-card .store-action-btn:hover { background: var(--accent-soft); }
+.store-card .store-action-btn:enabled:hover { background: var(--accent-soft); }
+.store-view .store-action-btn:disabled { opacity: .55; cursor: not-allowed; }
 .store-preview-pane { width: clamp(380px, 40cqi, 600px); }
 .store-preview-files .store-tag-row { max-height: 100px; overflow: auto; }
 .store-preview-files .chip { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }

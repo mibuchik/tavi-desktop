@@ -24,7 +24,7 @@ EXTRA=()
 if [[ -n "\${WAYLAND_DISPLAY:-}" ]]; then
   EXTRA=(--ozone-platform=wayland --enable-features=UseOzonePlatform,WaylandWindowDecorations)
 fi
-exec "\$ELECTRON_BIN" "\$APP_DIR" "\${EXTRA[@]}" "\$@"
+exec "\$ELECTRON_BIN" "\$APP_DIR" --class=tavi-desktop "\${EXTRA[@]}" "\$@"
 EOF
 chmod +x "$BIN_DIR/tavi-desktop"
 
@@ -34,9 +34,9 @@ Type=Application
 Name=Tavi Desktop
 Comment=Local Linux/Wayland AI workspace for Thread 1, Dabl 1, and Fimno 1
 Exec="$BIN_DIR/tavi-desktop" %U
-Icon=tavi-desktop
+Icon=$ICON_DIR/tavi-desktop.png
 Terminal=false
-Categories=Development;Utility;
+Categories=Development;
 StartupWMClass=tavi-desktop
 EOF
 

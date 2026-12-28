@@ -245,6 +245,7 @@ export interface UiStrings {
   storePreview: string;
   storeLoading: string;
   storeLoadError: string;
+  storeOffline: string;
   storeRetry: string;
   storeEmptyMatch: string;
   storeFilesCount: (n: number) => string;
@@ -753,6 +754,7 @@ const RU: UiStrings = {
   storePreview: "Открыть SKILL.md",
   storeLoading: "Загрузка каталога навыков с GitHub…",
   storeLoadError: "Не удалось загрузить каталог навыков",
+  storeOffline: "Сохранённая копия · Для установки нужен интернет",
   storeRetry: "Повторить",
   storeEmptyMatch: "По этому запросу нет навыков.",
   storeFilesCount: (n) => `${n} ${ruFilesWord(n)}`,
@@ -1259,6 +1261,7 @@ const EN: UiStrings = {
   storePreview: "Preview SKILL.md",
   storeLoading: "Fetching skills catalog from GitHub...",
   storeLoadError: "Failed to load skills catalog",
+  storeOffline: "Saved copy · Connect to install",
   storeRetry: "Retry",
   storeEmptyMatch: "No skills match your filter.",
   storeFilesCount: (n) => `${n} ${n === 1 ? "file" : "files"}`,

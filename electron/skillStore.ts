@@ -22,11 +22,21 @@ async function defaultBinaryFetcher(
   url: string,
   noCache = false,
 ): Promise<{ ok: boolean; status: number; bytes: Uint8Array }> {
+  const api = url.startsWith("https://api.github.com/");
   const resp = await fetch(url, {
-    headers: { Accept: "application/octet-stream, application/json, text/plain" },
+    headers: {
+      "User-Agent": "Tavi-Desktop",
+      // Request the original bytes, not a JSON envelope with a base64 payload.
+      Accept: api ? "application/vnd.github.raw+json" : "application/octet-stream, application/json, text/plain",
+    },
     cache: noCache ? "no-store" : "default",
-    signal: AbortSignal.timeout(15_000),
+    // Share the original 15 s budget across both hosts.
+    signal: AbortSignal.timeout(api ? 9_000 : 6_000),
   });
+  if (!resp.ok) {
+    await resp.body?.cancel();
+    return { ok: false, status: resp.status, bytes: new Uint8Array() };
+  }
   const buf = new Uint8Array(await resp.arrayBuffer());
   return { ok: resp.ok, status: resp.status, bytes: buf };
 }
@@ -114,18 +124,86 @@ function validateInstalledSkill(baseDir: string, skillId: string): string | unde
   return target;
 }
 
-function buildRawGithubUrl(repo: string, branch: string, relPath: string): string {
-  const cleanRel = relPath.replace(/^\/+/, "");
-  const encodedPath = cleanRel
-    .split("/")
-    .map((seg) => encodeURIComponent(seg))
-    .join("/");
-  return `https://raw.githubusercontent.com/${repo}/${encodeURIComponent(branch)}/${encodedPath}`;
+async function fetchGithubFile<T>(
+  repo: string,
+  branch: string,
+  relPath: string,
+  { fetcher, force }: { fetcher?: BinaryFetcher; force?: boolean },
+  decode: (bytes: Uint8Array) => T,
+): Promise<T> {
+  const encodedPath = relPath.split("/").map(encodeURIComponent).join("/");
+  const ref = encodeURIComponent(branch);
+  const urls = [
+    new URL(`https://raw.githubusercontent.com/${repo}/${ref}/${encodedPath}`),
+    new URL(`https://api.github.com/repos/${repo}/contents/${encodedPath}?ref=${ref}`),
+  ];
+  const failures: string[] = [];
+  for (const url of urls) {
+    if (force) url.searchParams.set("t", String(Date.now()));
+    try {
+      const res = fetcher ? await fetcher(url.href) : await defaultBinaryFetcher(url.href, force);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return decode(res.bytes);
+    } catch (error) {
+      failures.push(`${url.host}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  throw new Error(`Failed to load ${repo}@${branch}/${relPath} (${failures.join(", ")})`);
+}
+
+function parseMarketplace(bytes: Uint8Array): StoreMarketplaceManifest {
+  const parsed = JSON.parse(new TextDecoder().decode(bytes)) as StoreMarketplaceManifest;
+  if (!parsed || !Array.isArray(parsed.skills) || !Array.isArray(parsed.categories)) {
+    throw new Error("Invalid marketplace.json schema in skills registry.");
+  }
+  return parsed;
 }
 
 export class SkillStoreClient {
   private cache = new Map<string, { at: number; data: StoreMarketplaceManifest }>();
   private readonly ttlMs = 120_000;
+  private displayed?: StoreMarketplaceManifest;
+
+  constructor(private readonly catalogDir?: string) {}
+
+  private async saveForBrowsing(name: string, bytes: Uint8Array) {
+    if (!this.catalogDir) return;
+    const dest = path.join(this.catalogDir, name);
+    const tmp = dest + "." + crypto.randomUUID();
+    try {
+      await fs.promises.mkdir(this.catalogDir, { recursive: true, mode: 0o700 });
+      await fs.promises.writeFile(tmp, bytes, { flag: "wx", mode: 0o600 });
+      await fs.promises.rename(tmp, dest);
+    } catch {
+      // A full or read-only cache must not prevent online browsing.
+      await fs.promises.unlink(tmp).catch(() => undefined);
+    }
+  }
+
+  // Only the display IPC handler may use a saved copy. Installation always
+  // resolves the requested ID against fetchMarketplace's network catalog.
+  async browseMarketplace(params: Parameters<SkillStoreClient["fetchMarketplace"]>[0]) {
+    if (!this.catalogDir || normalizeRepoSpec(params.repo) !== DEFAULT_SKILLS_REPO ||
+        normalizeBranch(params.branch) !== DEFAULT_SKILLS_BRANCH) return this.fetchMarketplace(params);
+    let catalog: StoreMarketplaceManifest;
+    try {
+      catalog = await this.fetchMarketplace(params);
+    } catch (error) {
+      try {
+        const saved = parseMarketplace(await fs.promises.readFile(path.join(this.catalogDir, "marketplace.json")));
+        if (saved.repo !== DEFAULT_SKILLS_REPO || saved.branch !== DEFAULT_SKILLS_BRANCH) throw error;
+        this.displayed = { ...saved, offline: true };
+        return this.displayed;
+      } catch {
+        throw error;
+      }
+    }
+    if (catalog !== this.displayed && catalog.repo === DEFAULT_SKILLS_REPO && catalog.branch === DEFAULT_SKILLS_BRANCH) {
+      await this.saveForBrowsing("marketplace.json", Buffer.from(JSON.stringify(catalog)));
+    }
+    this.displayed = catalog;
+    return catalog;
+  }
 
   async fetchMarketplace(params: {
     repo?: string;
@@ -141,19 +219,7 @@ export class SkillStoreClient {
       return cached.data;
     }
 
-    const baseUrl = buildRawGithubUrl(repo, branch, "marketplace.json");
-    const url = params.force ? `${baseUrl}?t=${Date.now()}` : baseUrl;
-    const res = params.fetcher
-      ? await params.fetcher(url)
-      : await defaultBinaryFetcher(url, Boolean(params.force));
-    if (!res.ok) {
-      throw new Error(`Failed to fetch skills registry (${res.status}) from ${repo}@${branch}`);
-    }
-    const text = new TextDecoder("utf-8").decode(res.bytes);
-    const parsed = JSON.parse(text) as StoreMarketplaceManifest;
-    if (!parsed || !Array.isArray(parsed.skills) || !Array.isArray(parsed.categories)) {
-      throw new Error("Invalid marketplace.json schema in skills registry.");
-    }
+    const parsed = await fetchGithubFile(repo, branch, "marketplace.json", params, parseMarketplace);
     this.cache.set(cacheKey, { at: Date.now(), data: parsed });
     return parsed;
   }
@@ -170,14 +236,19 @@ export class SkillStoreClient {
     if (!safeSkillPath || safeSkillPath.includes("..") || safeSkillPath.includes("\\")) {
       throw new Error(`Unsafe skill path: '${params.skillPath}'`);
     }
-    const fetcher = params.fetcher || defaultBinaryFetcher;
-    const url = buildRawGithubUrl(repo, branch, `${safeSkillPath}/SKILL.md`);
-    const res = await fetcher(url);
-    if (!res.ok) {
-      throw new Error(`Failed to load SKILL.md preview (HTTP ${res.status})`);
+    const digest = this.catalogDir && repo === DEFAULT_SKILLS_REPO && branch === DEFAULT_SKILLS_BRANCH
+      ? this.displayed?.skills.find(s => s.path === safeSkillPath)?.files?.find(f => f.path === "SKILL.md")?.sha256
+      : undefined;
+    const cacheFile = digest && /^[a-f0-9]{64}$/.test(digest) ? digest + ".md" : undefined;
+    const matches = (bytes: Uint8Array) => crypto.createHash("sha256").update(bytes).digest("hex") === digest;
+    const preview = (bytes: Uint8Array) => ({ content: new TextDecoder().decode(bytes).slice(0, 128_000) });
+    if (this.catalogDir && cacheFile) {
+      const saved = await fs.promises.readFile(path.join(this.catalogDir, cacheFile)).catch(() => undefined);
+      if (saved && matches(saved)) return preview(saved);
     }
-    const content = new TextDecoder("utf-8").decode(res.bytes).slice(0, 128_000);
-    return { content };
+    const bytes = await fetchGithubFile(repo, branch, `${safeSkillPath}/SKILL.md`, params, data => data);
+    if (cacheFile && matches(bytes)) await this.saveForBrowsing(cacheFile, bytes);
+    return preview(bytes);
   }
 
   async installSkill(params: {
@@ -213,17 +284,12 @@ export class SkillStoreClient {
       const stagingDir = path.join(baseDir, `.tmp-${skillId}-${crypto.randomBytes(4).toString("hex")}`);
       fs.mkdirSync(stagingDir, { mode: 0o700 });
 
-      const fetcher = params.fetcher || defaultBinaryFetcher;
       try {
         for (const f of files) {
           const destPath = resolveSafeSubpath(stagingDir, f.path);
-          const url = buildRawGithubUrl(repo, branch, `${safeSkillPath}/${f.path}`);
-          const res = await fetcher(url);
-          if (!res.ok) {
-            throw new Error(`Download failed for ${f.path} (HTTP ${res.status})`);
-          }
+          const bytes = await fetchGithubFile(repo, branch, `${safeSkillPath}/${f.path}`, params, (data) => data);
           if (f.sha256) {
-            const actualHash = crypto.createHash("sha256").update(res.bytes).digest("hex");
+            const actualHash = crypto.createHash("sha256").update(bytes).digest("hex");
             if (actualHash !== f.sha256.toLowerCase()) {
               throw new Error(`Integrity mismatch (SHA-256) for ${skillId}/${f.path}`);
             }
@@ -232,7 +298,7 @@ export class SkillStoreClient {
           containedPath(baseDir, stagingDir, { type: "directory" });
           containedPath(stagingDir, destPath, { type: "file", allowMissing: true });
           fs.mkdirSync(path.dirname(destPath), { recursive: true });
-          fs.writeFileSync(destPath, res.bytes, { flag: "wx", mode: 0o600 });
+          fs.writeFileSync(destPath, bytes, { flag: "wx", mode: 0o600 });
         }
 
         // Write installation metadata for version & update tracking

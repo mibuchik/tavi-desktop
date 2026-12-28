@@ -108,7 +108,7 @@ const codeRunner = new CodeAgentRunner();
 const shellRunner = new ShellTaskRunner();
 const snapshotTracker = new WorkspaceSnapshotTracker();
 const checkpointManager = new CheckpointManager();
-const skillStore = new SkillStoreClient();
+const skillStore = new SkillStoreClient(path.join(defaultDataDir(), "cache", "tavi-catalog"));
 const plugins = new PluginStore(path.join(defaultDataDir(), "plugins"), async (request) => {
   const { action, detail, buttons } = pluginApproval(request, store.getSettings().language);
   await requireApproval(action, detail, buttons);
@@ -1417,7 +1417,7 @@ function registerIpcHandlers(): void {
 
   handleMain("store:fetch", async (_ev, opts?: { force?: boolean }) => {
     const settings = store.getSettings();
-    return await skillStore.fetchMarketplace({
+    return await skillStore.browseMarketplace({
       repo: settings.skillsRegistryRepo,
       branch: settings.skillsRegistryBranch,
       force: opts?.force,

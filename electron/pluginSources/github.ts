@@ -23,6 +23,8 @@ interface CatalogItem {
 
 const catalogCache = new Map<PluginVendor, { expires: number; data: CatalogItem[] }>()
 
+class SourceUnavailable extends Error {}
+
 class RateLimit extends Error {
   readonly retryAt: number
 
@@ -58,12 +60,13 @@ async function github(host: "api.github.com" | "raw.githubusercontent.com", path
   }
   const signal = AbortSignal.any([operation, AbortSignal.timeout(15_000)])
   const url = "https://" + host + "/" + path
+  const unreachable = (): never => {
+    operation.throwIfAborted()
+    throw new SourceUnavailable("Cannot reach the public GitHub plugin source. Check your connection or choose a local plugin.")
+  }
   const response = await fetch(url, {
     credentials: "omit", redirect: "error", signal, headers: { "User-Agent": "Tavi-Plugin-Reader", Accept: accept },
-  }).catch(() => {
-    signal.throwIfAborted()
-    throw new Error("Cannot reach the public GitHub plugin source. Check your connection or choose a local plugin.")
-  })
+  }).catch(unreachable)
   if (response.status !== 200 || response.redirected || !response.body) {
     await response.body?.cancel()
     if (host === "api.github.com" && (response.status === 429 ||
@@ -74,7 +77,9 @@ async function github(host: "api.github.com" | "raw.githubusercontent.com", path
     if (response.status === 403 || response.status === 429) {
       throw new Error("GitHub access or rate limit reached. Retry later or choose a local plugin.")
     }
-    throw new Error("GitHub returned HTTP " + response.status + ". Refresh the catalog or choose a local plugin.")
+    const message = "GitHub returned HTTP " + response.status + ". Refresh the catalog or choose a local plugin."
+    if (response.status === 408 || response.status >= 500) throw new SourceUnavailable(message)
+    throw new Error(message)
   }
   const stream = response.body.getReader()
   const chunks: Uint8Array[] = []
@@ -82,7 +87,7 @@ async function github(host: "api.github.com" | "raw.githubusercontent.com", path
   try {
     check(Number(response.headers.get("content-length")) <= limit, "GitHub response is too large.")
     while (true) {
-      const { done, value } = await stream.read()
+      const { done, value } = await stream.read().catch(unreachable)
       if (done) break
       length += value.byteLength
       check(length <= limit, "GitHub response is too large.")
@@ -92,6 +97,18 @@ async function github(host: "api.github.com" | "raw.githubusercontent.com", path
   } finally {
     await stream.cancel().catch(() => undefined)
     stream.releaseLock()
+  }
+}
+
+/** Retry transport failures only, using the same trusted commit and byte limit on both hosts. */
+async function pinnedFile({ repo, revision, path }: Location, limit: number, signal: AbortSignal): Promise<Uint8Array> {
+  try {
+    return await github("raw.githubusercontent.com", repo + "/" + revision + "/" + path, limit, signal, "*/*")
+  } catch (error) {
+    signal.throwIfAborted()
+    if (!(error instanceof SourceUnavailable)) throw error
+    return github("api.github.com", "repos/" + repo + "/contents/" + path + "?ref=" + revision, limit, signal,
+      "application/vnd.github.raw+json")
   }
 }
 
@@ -172,7 +189,7 @@ export async function catalog(vendor: PluginVendor, signal: AbortSignal, refresh
   const hash = head.startsWith("{") ? parseJson(head) : head
   const revision = record(hash) ? hash.sha : hash
   check(typeof revision === "string" && pin.test(revision), "Invalid GitHub catalog revision.")
-  const raw = await github("raw.githubusercontent.com", repo + "/" + revision + "/" + path, 2 * 1024 * 1024, signal, "*/*")
+  const raw = await pinnedFile({ repo, revision, path }, 2 * 1024 * 1024, signal)
   const data = catalogItems(parseJson(decode(raw)), vendor, revision)
   catalogCache.set(vendor, { expires: Date.now() + 5 * 60_000, data })
   return data
@@ -227,8 +244,7 @@ export async function remoteReader(item: CatalogItem, signal: AbortSignal): Prom
     async bytes(path) {
       const file = files.get(path)
       check(file && file.size >= 0 && file.size <= maxFileBytes, "Missing or oversized plugin file.")
-      const raw = await github("raw.githubusercontent.com", target.repo + "/" + target.revision + "/" + prefix + path,
-        maxFileBytes, signal, "*/*")
+      const raw = await pinnedFile({ ...target, path: file.path }, maxFileBytes, signal)
       const gitId = createHash("sha1").update("blob " + raw.length + "\0").update(raw).digest("hex")
       check(raw.length === file.size && gitId === file.sha, "Plugin file does not match its pinned GitHub revision.")
       return raw

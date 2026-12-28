@@ -358,7 +358,8 @@ export function SkillsStoreView({
       <button
         type="button"
         className="btn-secondary store-action-btn"
-        title={t.storeInstalledIn(scope)}
+        disabled={manifest?.offline}
+        title={manifest?.offline ? t.storeOffline : t.storeInstalledIn(scope)}
         aria-label={(hasUpdate ? t.storeUpdate : t.storeInstall) + " · " + skill.id + " · " + t.storeInstalledIn(scope)}
         onClick={(e) => {
           e.stopPropagation();
@@ -412,7 +413,7 @@ export function SkillsStoreView({
       <header className="view-header store-topbar">
         <div>
           <StoreSections t={t} plugins={false} onSwitch={(next) => { setPreviewItem(null); setShowPlugins(next); }} />
-          {manifest && <p>{t.storeSubtitle(manifest.skills.length, manifest.repo)}</p>}
+          {manifest && <p role="status">{manifest.offline ? t.storeOffline : t.storeSubtitle(manifest.skills.length, manifest.repo)}</p>}
         </div>
         <div className="store-topbar-right">
           <div className="store-scope-switch" role="group" aria-label={t.storeTarget}>
