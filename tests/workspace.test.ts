@@ -131,6 +131,7 @@ describe("model menu and /model", () => {
       ["Aperfold/Fimno-1-9B-GGUF", "fimno-1-Q4_K_M.gguf"],
     ]);
     expect(OFFICIAL_TAVI_MODELS[0].ollamaCmd).toBeUndefined();
+    expect(OFFICIAL_TAVI_MODELS[0].llamaCmd).toContain("--reasoning-format auto");
     expect(OFFICIAL_TAVI_MODELS.slice(1).map((item) => item.ollamaCmd)).toEqual([
       "ollama run hf.co/Aperfold/Dabl-1-GGUF:IQ4_XS",
       "ollama run hf.co/Aperfold/Fimno-1-9B-GGUF:Q4_K_M",

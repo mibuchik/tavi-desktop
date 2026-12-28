@@ -30,7 +30,7 @@ export const OFFICIAL_TAVI_MODELS: readonly ModelCatalogItem[] = [
     speedLabel: "69–76 t/s (ClassLRU + UVA)",
     minVramGb: 8,
     minRamGb: 32,
-    llamaCmd: String.raw`XALL_CUDA_MANAGED_KV=1 XALL_NAM_MOD_STRIDE=2 ./llama-server -m ./thread-1-73b.gguf --port 11436 -c 1048576 -np 1 -ngl 99 -ot 'blk\.([0-3]?[0-9])\.ffn_.*_exps\..*=CPU' --load-mode mmap --moe-cache-mib 4096 --moe-cache-cpu-share 0.00 --fit off -fa on -ctk q4_0 -ctv q4_0 -t 12 -tb 16 -b 512 -ub 256 --dry-multiplier 0.65 --dry-base 1.75 --dry-allowed-length 4 --dry-penalty-last-n 512 --reasoning-format deepseek --spec-type draft-mtp --spec-draft-n-max 2 --spec-draft-p-min 0.45`,
+    llamaCmd: String.raw`XALL_CUDA_MANAGED_KV=1 XALL_NAM_MOD_STRIDE=2 ./llama-server -m ./thread-1-73b.gguf --port 11436 -c 1048576 -np 1 -ngl 99 -ot 'blk\.([0-3]?[0-9])\.ffn_.*_exps\..*=CPU' --load-mode mmap --moe-cache-mib 4096 --moe-cache-cpu-share 0.00 --fit off -fa on -ctk q4_0 -ctv q4_0 -t 12 -tb 16 -b 512 -ub 256 --dry-multiplier 0.65 --dry-base 1.75 --dry-allowed-length 4 --dry-penalty-last-n 512 --reasoning-format auto --spec-type draft-mtp --spec-draft-n-max 2 --spec-draft-p-min 0.45`,
   },
   {
     id: "xallbi-ion",
