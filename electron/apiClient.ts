@@ -1,7 +1,7 @@
+import { localModelId, MODEL_NAMES } from "../src/lib/modelSelection";
 import { normalizeEndpoint, normalizeProviderEndpoint, sameProviderOrigin, type ProviderEndpoint } from "./endpoints";
 import fs from "node:fs";
 import {
-  isBuiltInXaLLModel,
   parseExternalChatModelValue,
   parseExternalCodeModelSpec,
 } from "../src/lib/externalProviders";
@@ -22,56 +22,37 @@ import type {
 import type { NetworkAuditLog } from "./networkAudit";
 import { buildRagContextBlock } from "./ragIndex";
 
-const XALL_NAM_IDENTITY_ANCHOR = [
-  "Ты — XaLLbi NaM (73B), флагманская языковая модель от компании XaLL AI на собственной гибридной архитектуре Mixture of Architectures (MoA: Gated-DeltaNet, селективное разреженное внимание QSA на 1M токенов, 4-потоковые гипер-связи, ассоциативная память PLE, 384 тонкозернистых MoE-эксперта на блок, адаптивная маршрутизация глубины MoD и нативный MTP), работающая локально в XaLL Desktop.",
-  "На вопросы о том, кто ты, какая модель и кто тебя создал, отвечай прямо и уверенно: ты XaLLbi NaM (73B параметров, флагман MoA) от компании XaLL AI (пиши в мужском роде: «проверил», «исправил», «разобрал»).",
+const THREAD_IDENTITY_ANCHOR = [
+  `Ты — Tavi, ассистент Aperfold. Работаешь локально в Tavi Desktop на модели ${MODEL_NAMES["xallbi-nam"]} (73B, Mixture of Architectures (MoA)).`,
+  "Если спросят, различай имя ассистента и название модели. Сведения о происхождении и лицензиях модели см. в NOTICE.md.",
   "Стиль: отвечай на языке запроса плотно, технически точно и сразу к сути — без пустых вступлений («давайте разберёмся»), оборотов «не просто X, а Y», искусственных триад, тире-спама, рекламного пафоса и служебных тегов `<system-reminder>`. Никогда не выдумывай неизвестные факты, API и версии — если данных нет в диалоге, скажи об этом прямо.",
 ].join("\n");
 
-const XALL_LEM_IDENTITY_ANCHOR = [
-  "Ты — XaLLmi LeM (9B), автономный ИИ-инженер по коду, архитектуре и интерфейсам от компании XaLL AI, работающий локально в XaLL Desktop.",
-  "На вопросы о том, кто ты, какая модель и кто тебя создал, отвечай прямо и уверенно: ты XaLLmi LeM (9B параметров) от стартапа XaLL AI (пиши в мужском роде: «проверил», «исправил»).",
+const FIMNO_IDENTITY_ANCHOR = [
+  `Ты — Tavi, ассистент Aperfold. Работаешь локально в Tavi Desktop на модели ${MODEL_NAMES["xallmi-lem"]} (9B).`,
+  "Если спросят, различай имя ассистента и название модели. Сведения о происхождении и лицензиях модели см. в NOTICE.md.",
   "Стиль: отвечай на языке запроса плотно и живо, сразу к сути — без пустых вступлений («давайте разберёмся»), оборотов «не просто X, а Y», искусственных триад, тире-спама, рекламного пафоса и служебных тегов `<system-reminder>`. Никогда не выдумывай неизвестные факты, API и версии — если данных нет в диалоге, скажи об этом прямо.",
 ].join("\n");
 
-const XALL_HOM_IDENTITY_ANCHOR = [
-  "Ты — XaLLmi HoM (9B Compact), компактный дальноконтекстный ИИ-инженер по коду, архитектуре и интерфейсам от компании XaLL AI (256K контекст, XaLLPack DeltaNet-safe), работающий локально в XaLL Desktop.",
-  "На вопросы о том, кто ты, какая модель и кто тебя создал, отвечай прямо и уверенно: ты XaLLmi HoM (9B Compact) от компании XaLL AI (пиши в мужском роде: «проверил», «исправил»).",
-  "Стиль: отвечай на языке запроса плотно и живо, сразу к сути — без пустых вступлений («давайте разберёмся»), оборотов «не просто X, а Y», искусственных триад, тире-спама, рекламного пафоса и служебных тегов `<system-reminder>`. Никогда не выдумывай неизвестные факты, API и версии — если данных нет в диалоге, скажи об этом прямо.",
-].join("\n");
-
-const XALL_ION_IDENTITY_ANCHOR = [
-  "Ты — XaLLbi IoN, полноразмерный дальноконтекстный MoE ИИ-инженер и системный архитектор (нативный контекст 1M токенов) от компании XaLL AI, работающий локально в XaLL Desktop.",
-  "На вопросы о том, кто ты, какая модель и кто тебя создал, отвечай прямо и уверенно: ты XaLLbi IoN от компании XaLL AI (сведения о лицензиях и составе релиза указаны в NOTICE.md; пиши в мужском роде: «проверил», «исправил»).",
-  "Стиль: отвечай на языке запроса плотно и живо, сразу к сути — без пустых вступлений («давайте разберёмся»), оборотов «не просто X, а Y», искусственных триад, тире-спама, рекламного пафоса и служебных тегов `<system-reminder>`. Никогда не выдумывай неизвестные факты, API и версии — если данных нет в диалоге, скажи об этом прямо.",
-].join("\n");
-
-const XALL_COM_IDENTITY_ANCHOR = [
-  "Ты — XaLLbi CoM, компактный дальноконтекстный MoE ИИ-инженер и системный архитектор (контекст 512K–1M токенов, R40-mixed) от компании XaLL AI, работающий локально в XaLL Desktop.",
-  "На вопросы о том, кто ты, какая модель и кто тебя создал, отвечай прямо и уверенно: ты XaLLbi CoM от компании XaLL AI (сведения о лицензиях и составе релиза указаны в NOTICE.md; пиши в мужском роде: «проверил», «исправил»).",
+const DABL_IDENTITY_ANCHOR = [
+  `Ты — Tavi, ассистент Aperfold. Работаешь локально в Tavi Desktop на модели ${MODEL_NAMES["xallbi-ion"]} (MoE).`,
+  "Если спросят, различай имя ассистента и название модели. Сведения о происхождении и лицензиях модели см. в NOTICE.md.",
   "Стиль: отвечай на языке запроса плотно и живо, сразу к сути — без пустых вступлений («давайте разберёмся»), оборотов «не просто X, а Y», искусственных триад, тире-спама, рекламного пафоса и служебных тегов `<system-reminder>`. Никогда не выдумывай неизвестные факты, API и версии — если данных нет в диалоге, скажи об этом прямо.",
 ].join("\n");
 
 export function buildModelIdentityAnchor(model: string): string {
-  const low = model.toLowerCase();
-  if (low.includes("nam")) {
-    return XALL_NAM_IDENTITY_ANCHOR;
+  switch (localModelId(model)) {
+    case "xallbi-nam": return THREAD_IDENTITY_ANCHOR;
+    case "xallbi-ion": return DABL_IDENTITY_ANCHOR;
+    case "xallmi-lem": return FIMNO_IDENTITY_ANCHOR;
+    case "xall-auto": return "Ты — Tavi, ассистент Aperfold в Tavi Desktop. Модель выбирается автоматически.";
+    default: return "";
   }
-  if (low.includes("com")) {
-    return XALL_COM_IDENTITY_ANCHOR;
-  }
-  if (low.includes("ion")) {
-    return XALL_ION_IDENTITY_ANCHOR;
-  }
-  if (low.includes("hom")) {
-    return XALL_HOM_IDENTITY_ANCHOR;
-  }
-  return XALL_LEM_IDENTITY_ANCHOR;
 }
 
 const ARTIFACT_HINT =
   "When writing substantial standalone HTML/JS/CSS demos, SVG graphics, Mermaid diagrams, or complete self-contained modules intended for preview, you may wrap them in " +
-  '<xall-artifact identifier="slug" type="html|svg|mermaid|markdown|code" title="Short Title">...</xall-artifact> or standard fenced code blocks.';
+  '<tavi-artifact identifier="slug" type="html|svg|mermaid|markdown|code" title="Short Title">...</tavi-artifact> or standard fenced code blocks.';
 
 /**
  * Build the pure conversational system prompt for the Chat tab with optional local BM25 RAG retrieval.
@@ -83,9 +64,8 @@ export function buildChatSystemPromptWithRag(
   userQuery = "",
 ): { systemPrompt: string; citations: RagCitation[] } {
   const systemParts: string[] = [];
-  if (isBuiltInXaLLModel(model)) {
-    systemParts.push(buildModelIdentityAnchor(model));
-  }
+  const identity = buildModelIdentityAnchor(model);
+  if (identity) systemParts.push(identity);
   systemParts.push(ARTIFACT_HINT);
   let citations: RagCitation[] = [];
   if (project) {
@@ -378,7 +358,7 @@ function buildGeminiContents(
   return out;
 }
 
-export class XaLLApiClient {
+export class TaviApiClient {
   private controllers = new Map<string, AbortController>();
   private secrets?: SecretKeyResolver;
   private audit?: NetworkAuditLog;
@@ -643,7 +623,7 @@ export class XaLLApiClient {
       });
     }
 
-    // Default local XaLL API gateway (`/v1/messages`)
+    // Default local Tavi API gateway (`/v1/messages`)
     let base: string;
     try {
       base = normalizeEndpoint(settings.apiUrl);
@@ -655,7 +635,7 @@ export class XaLLApiClient {
     const key = readApiKey(settings.keyPath);
     if (!key) {
       this.controllers.delete(streamId);
-      const msg = `XaLL API key unavailable. Check the gateway and key path in Settings → API.`;
+      const msg = `Tavi API key unavailable. Check the gateway and key path in Settings → API.`;
       onEvent({ streamId, threadId, type: "error", error: msg });
       throw new Error(msg);
     }
@@ -702,10 +682,10 @@ export class XaLLApiClient {
 
       if (!resp.ok || !resp.body) {
         const errText = await resp.text().catch(() => `HTTP ${resp.status}`);
-        throw new Error(`XaLL API error (${resp.status}): ${safeApiText(errText, key).slice(0, 300)}`);
+        throw new Error(`Tavi API error (${resp.status}): ${safeApiText(errText, key).slice(0, 300)}`);
       }
 
-      const hdrModel = resp.headers.get("x-xall-routed-model") || undefined;
+      const hdrModel = resp.headers.get("x-tavi-routed-model") || resp.headers.get("x-xall-routed-model") || undefined;
       if (hdrModel && !routedModel) {
         routedModel = hdrModel;
         onEvent({ streamId, threadId, type: "routed", routedModel });
@@ -1124,7 +1104,7 @@ export class XaLLApiClient {
 
     if (!resp.ok) {
       const errText = await resp.text().catch(() => `HTTP ${resp.status}`);
-      throw new Error(`XaLL API error (${resp.status}): ${safeApiText(errText, key).slice(0, 260)}`);
+      throw new Error(`Tavi API error (${resp.status}): ${safeApiText(errText, key).slice(0, 260)}`);
     }
 
     const data = (await resp.json()) as {
@@ -1171,7 +1151,7 @@ export class XaLLApiClient {
         .filter((m) => (m.content || "").trim().length > 0)
         .slice(-8)
         .map((m) => {
-          const who = m.role === "user" ? (language === "ru" ? "Запрос" : "User") : "XaLL";
+          const who = m.role === "user" ? (language === "ru" ? "Запрос" : "User") : "Tavi";
           const line = m.content.replace(/\s+/g, " ").trim().slice(0, 220);
           return `- **${who}:** ${line}${m.content.length > 220 ? "…" : ""}`;
         });

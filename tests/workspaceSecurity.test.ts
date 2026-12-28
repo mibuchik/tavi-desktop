@@ -53,8 +53,8 @@ it("prepends the required Git hardening flags", () => {
 });
 
 it("omits ambient credentials from the Code agent's environment", () => {
-  const extra = { XALL_EXT_KEY_SELECTED: "selected" };
-  const ambient = { PATH: "/bin", XALL_EXT_KEY_OTHER: "unrelated", GITHUB_TOKEN: "token" };
+  const extra = { TAVI_EXT_KEY_SELECTED: "selected" };
+  const ambient = { PATH: "/bin", TAVI_EXT_KEY_OTHER: "unrelated", GITHUB_TOKEN: "token" };
   expect(codeAgentEnvironment(root, extra, ambient)).toEqual({ PATH: "/bin", ...extra, PWD: root, NO_COLOR: "1" });
 });
 

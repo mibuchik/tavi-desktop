@@ -1,7 +1,9 @@
-import { ArrowUp, BrainCircuit, Gauge, Paperclip, Slash, Square, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from "react";
+import { ArrowUp, AudioLines, BrainCircuit, Code2, FileCode2, Gauge, Paperclip, PanelsTopLeft, Slash, Square, Workflow, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from "react";
 import type { ContextBudgetSnapshot } from "../lib/contextBudget";
 import type { UiStrings } from "../lib/i18n";
+import { BUILTIN_MODELS, localModelLabel } from "../lib/modelSelection";
+import { parsePluginShortcut, type DesktopPlugin } from "../lib/plugins";
 import {
   getSlashSuggestions,
   parseSlashInput,
@@ -23,14 +25,7 @@ import type {
 import { SelectMenu, type SelectOption } from "./SelectMenu";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 
-export const MODEL_OPTIONS = [
-  { value: "xallbi-nam", label: "XaLLbi NaM (73B MoA · 1M Flagship)" },
-  { value: "xallmi-lem", label: "XaLLmi LeM (9B Full)" },
-  { value: "xallmi-hom", label: "XaLLmi HoM (9B Compact · 256K)" },
-  { value: "xallbi-ion", label: "XaLLbi IoN (Full)" },
-  { value: "xallbi-com", label: "XaLLbi CoM (Compact · 512K)" },
-  { value: "xall-auto", label: "XaLL Auto" },
-];
+export const MODEL_OPTIONS = [...BUILTIN_MODELS, { value: "xall-auto", label: "Tavi Auto" }];
 
 export const EFFORT_KEYS: EffortLevel[] = [
   "ultra_low",
@@ -73,10 +68,16 @@ export function buildEffortSelectOptions(t: UiStrings): Array<SelectOption<Effor
   }));
 }
 
+const STARTER_ICONS = [PanelsTopLeft, Code2, Workflow, FileCode2];
+
 interface ComposerProps {
+  threadId: string;
+  drafts: Map<string, { text: string; attachments: Attachment[] }>;
+  welcome?: boolean;
   t: UiStrings;
   language: AppLanguage;
   skills: SkillEntry[];
+  plugins: DesktopPlugin[];
   model: string;
   effort: EffortLevel;
   megaThink: boolean;
@@ -94,8 +95,9 @@ interface ComposerProps {
   onProjectChange: (projectId: string | null) => void;
   onShowStatus?: () => void;
   onSlashCommand: (cmd: ParsedSlashCommand) => Promise<boolean> | boolean;
-  onSend: (content: string, attachments: Attachment[]) => void;
+  onSend: (content: string, attachments: Attachment[]) => Promise<void>;
   onStop: () => void;
+  onReturnToStream?: () => void;
 }
 
 async function readBrowserFile(file: File): Promise<Attachment> {
@@ -119,9 +121,13 @@ async function readBrowserFile(file: File): Promise<Attachment> {
 }
 
 export function Composer({
+  threadId,
+  drafts,
+  welcome = false,
   t,
   language,
   skills,
+  plugins,
   model,
   effort,
   megaThink,
@@ -141,10 +147,17 @@ export function Composer({
   onSlashCommand,
   onSend,
   onStop,
+  onReturnToStream,
 }: ComposerProps) {
-  const [text, setText] = useState(demoSlashOpen ? "/" : "");
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [text, setText] = useState(() => drafts.get(threadId)?.text ?? (demoSlashOpen ? "/" : ""));
+  const [attachments, setAttachments] = useState<Attachment[]>(() => drafts.get(threadId)?.attachments ?? []);
+  useLayoutEffect(() => {
+    if (text || attachments.length) drafts.set(threadId, { text, attachments });
+    else drafts.delete(threadId);
+  }, [drafts, threadId, text, attachments]);
   const [dragging, setDragging] = useState(false);
+  const [pluginError, setPluginError] = useState("");
+  const [awaitingApproval, setAwaitingApproval] = useState(false);
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [slashActiveIdx, setSlashActiveIdx] = useState(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -159,8 +172,9 @@ export function Composer({
             scope: "chat",
             language,
             skills,
+            plugins,
           }),
-    [text, slashDismissed, language, skills],
+    [text, slashDismissed, language, skills, plugins],
   );
   const slashOpen = slashSuggestions.length > 0;
 
@@ -184,19 +198,40 @@ export function Composer({
 
   const executeOrSubmit = async (rawText: string) => {
     const trimmed = rawText.trim();
-    if ((!trimmed && attachments.length === 0) || isStreaming) return;
+    if ((!trimmed && attachments.length === 0) || isStreaming || awaitingApproval || isCompacting) return;
     const parsed = parseSlashInput(trimmed);
     if (parsed) {
       const handled = await onSlashCommand(parsed);
       if (handled) {
-        setText("");
+        // Navigation may already have unmounted this composer. Consume just the command.
+        const draft = drafts.get(threadId);
+        if (draft?.text === text) {
+          if (draft.attachments.length) drafts.set(threadId, { ...draft, text: "" });
+          else drafts.delete(threadId);
+        }
+        setText((current) => current === text ? "" : current);
         setSlashDismissed(false);
         return;
       }
     }
-    onSend(trimmed, attachments);
-    setText("");
-    setAttachments([]);
+    if (parsePluginShortcut(trimmed)) {
+      setAwaitingApproval(true);
+      try { await onSend(trimmed, attachments); }
+      catch (error) {
+        setPluginError(/Approval declined/.test(String(error))
+          ? (language === "ru" ? "Отправка отменена" : "Send cancelled")
+          : (language === "ru" ? "Проверьте команду и включите плагин в магазине." : "Check the command and enable the plugin in the store."));
+        return;
+      } finally {
+        setAwaitingApproval(false);
+      }
+    } else void onSend(trimmed, attachments);
+    const sent = new Set(attachments.map((file) => file.id));
+    const draft = drafts.get(threadId);
+    if (draft?.text === text && draft.attachments === attachments) drafts.delete(threadId);
+    setPluginError("");
+    setText((current) => current === text ? "" : current);
+    setAttachments((current) => current.filter((file) => !sent.has(file.id)));
     setSlashDismissed(false);
   };
 
@@ -270,7 +305,7 @@ export function Composer({
   return (
     <div className="composer-wrap">
       <div
-        className={`composer-box ${dragging ? "dragging" : ""} ${isStreaming ? "is-streaming" : ""}`}
+        className={`composer-box ${dragging ? "dragging" : ""} ${isStreaming && !onReturnToStream ? "is-streaming" : ""}`}
         onDragOver={(e) => {
           e.preventDefault();
           setDragging(true);
@@ -289,11 +324,12 @@ export function Composer({
           />
         ) : null}
 
+        {pluginError && <div className="store-error-banner" role="alert">{pluginError}</div>}
         {attachments.length > 0 ? (
           <div className="msg-attachments" style={{ marginBottom: 2 }}>
             {attachments.map((att) => (
               <span key={att.id} className="chip chip-pop">
-                {att.name}
+                <bdi title={att.name}>{att.name}</bdi>
                 <button
                   type="button"
                   style={{ border: 0, background: "transparent", padding: 0, display: "inline-flex" }}
@@ -319,6 +355,7 @@ export function Composer({
           value={text}
           onChange={(e) => {
             setText(e.target.value);
+            setPluginError("");
             setSlashDismissed(false);
           }}
           onKeyDown={handleKeyDown}
@@ -350,7 +387,7 @@ export function Composer({
               className={`btn-ghost ${slashOpen ? "active" : ""}`}
               onClick={() => {
                 setSlashDismissed(false);
-                setText((prev) => (prev.startsWith("/") ? "" : "/"));
+                setText((prev) => prev.startsWith("/") ? prev.slice(1) : "/" + prev);
                 requestAnimationFrame(() => textareaRef.current?.focus());
               }}
               title={t.slashTriggerTitle}
@@ -361,6 +398,7 @@ export function Composer({
 
             <SelectMenu
               value={model}
+              fallbackLabel={localModelLabel(model) ?? model}
               options={modelOptions}
               onChange={onModelChange}
               ariaLabel={t.modelLabel}
@@ -382,11 +420,12 @@ export function Composer({
               type="button"
               className={`toggle-pill ${megaThink ? "active" : ""}`}
               onClick={() => onMegaThinkChange(!megaThink)}
+              aria-label="MegaThink"
               aria-pressed={megaThink}
               title={t.megaThinkTitle}
             >
               <BrainCircuit size={13} />
-              MegaThink
+              <span>MegaThink</span>
             </button>
 
             {projects.length > 0 ? (
@@ -418,7 +457,10 @@ export function Composer({
               </button>
             ) : null}
 
-            {isStreaming ? (
+            {onReturnToStream ? (
+              <button type="button" className="send-btn" onClick={onReturnToStream}
+                aria-label={t.returnToStream} title={t.returnToStream}><AudioLines size={17} /></button>
+            ) : isStreaming ? (
               <button
                 type="button"
                 className="send-btn stop"
@@ -433,7 +475,8 @@ export function Composer({
                 type="button"
                 className="send-btn"
                 onClick={submit}
-                disabled={(!text.trim() && attachments.length === 0) || isCompacting}
+                disabled={(!text.trim() && attachments.length === 0) || isCompacting || awaitingApproval}
+                aria-busy={awaitingApproval}
                 aria-label={t.sendMessage}
                 title={t.sendMessage}
               >
@@ -443,6 +486,23 @@ export function Composer({
           </div>
         </div>
       </div>
+      {welcome && (
+        <div className="prompt-starters">
+          {t.starters.map((s, i) => {
+            const Icon = STARTER_ICONS[i];
+            return (
+              <button key={s.title} type="button" title={s.prompt}
+                onClick={() => {
+                  setText((prev) => prev.trim() ? prev.trimEnd() + "\n" + s.prompt : s.prompt);
+                  setSlashDismissed(true);
+                  textareaRef.current?.focus();
+                }}>
+                <Icon size={15} aria-hidden /> {s.title}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

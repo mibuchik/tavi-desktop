@@ -1,14 +1,16 @@
-# `xall-desktop` (npm launcher)
+# Tavi Desktop launcher
 
-One-command cross-platform installer & launcher for **[XaLL Desktop](https://github.com/mibuchik/xall-desktop)** (Linux x64 & Windows x64).
+This Node.js launcher runs the [Tavi Desktop release](https://github.com/mibuchik/tavi-desktop/releases) matching the version in this directory’s `package.json`. It supports Linux x64 and Windows x64 with Node.js 20 or later.
+
+Run it from the repository root. The launcher has no external dependencies.
 
 ```bash
-npx xall-desktop
-# or install globally:
-npm install -g xall-desktop
-xall-desktop
+node npm-launcher/bin/tavi-desktop.mjs --help
+node npm-launcher/bin/tavi-desktop.mjs
 ```
 
-On first run, downloads the official prebuilt release (`AppImage` on Linux, portable bundle on Windows, or `--install-setup` for Windows NSIS `Setup.exe`), verifies its **SHA-256** checksum against `SHA256SUMS.txt` from GitHub Releases, caches it locally, and launches the app.
+Use `--quick` to open Quick Entry. On Windows, `--install-setup` runs the NSIS installer instead of launching the portable ZIP.
 
-Licensed under **GNU AGPL-3.0-or-later**.
+The first run checks the download against the release’s `SHA256SUMS.txt` and caches the verified file. Releases through v0.4.1 keep their original names and appearance. To run the current source, follow the [build instructions](https://github.com/mibuchik/tavi-desktop#setup-and-build).
+
+[GNU AGPL-3.0-or-later](LICENSE)

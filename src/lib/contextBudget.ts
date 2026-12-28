@@ -1,3 +1,4 @@
+import { localModelId } from "./modelSelection";
 import type { ChatMessage, CodeRunRecord } from "./types";
 
 export interface ContextBudgetSnapshot {
@@ -11,12 +12,9 @@ export interface ContextBudgetSnapshot {
 
 export function getModelContextLimit(model: string): number {
   const low = (model || "").toLowerCase();
-  if (low.includes("xallbi-nam") || low.includes("nam")) return 1_048_576;
-  if (low.includes("xallbi-ion") || low.includes("ion")) return 1_048_576;
-  if (low.includes("xallbi-com") || low.includes("com")) return 524_288;
-  if (low.includes("xallmi-lem") || low.includes("lem")) return 524_288;
-  if (low.includes("xallmi-hom") || low.includes("hom")) return 262_144;
-  if (low.includes("xall-auto")) return 524_288;
+  const id = localModelId(low);
+  if (id === "xallbi-nam" || id === "xallbi-ion") return 1_048_576;
+  if (id) return 524_288;
   if (low.includes("gemini")) return 1_048_576;
   if (low.includes("claude")) return 200_000;
   if (low.includes("gpt-5") || low.includes("gpt-4.1")) return 400_000;

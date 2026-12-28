@@ -17,15 +17,13 @@ import {
   RotateCcw,
   Shield,
   Slash,
-  Sparkles,
   Square,
-  Terminal,
   Trash2,
   Undo2,
   Wrench,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { computeCodeSessionContextUsage } from "../lib/contextBudget";
 import { buildReviewFixPrompt } from "../lib/diffReview";
 import {
@@ -34,6 +32,7 @@ import {
   protocolBadgeLabel,
 } from "../lib/externalProviders";
 import type { UiStrings } from "../lib/i18n";
+import { BUILTIN_MODELS, codeModelSpec, localModelLabel, selectBuiltin } from "../lib/modelSelection";
 import { renderMarkdownToRawHtml, safeSetHTML } from "../lib/sanitize";
 import {
   buildSlashHelpMarkdown,
@@ -61,7 +60,7 @@ import type {
   SkillEntry,
   WorkspaceArtifactEntry,
   WorkspaceInstructionsSnapshot,
-  XaLLDesktopBridge,
+  TaviDesktopBridge,
 } from "../lib/types";
 import { AgentsMdModal } from "./AgentsMdModal";
 import {
@@ -73,17 +72,23 @@ import {
 import { buildEffortSelectOptions, EFFORT_KEYS } from "./Composer";
 import { SelectMenu, type SelectOption } from "./SelectMenu";
 import { SlashCommandMenu } from "./SlashCommandMenu";
-import { XaLLMark } from "./XaLLMark";
+import { RunHistory } from "./RunHistory";
+import { CodeStarters, ProjectFiles } from "./ProjectFiles";
+import type { RunFrame } from "../lib/runHistory";
+import { parsePluginShortcut, type DesktopPlugin } from "../lib/plugins";
+import { AssistantIdentity } from "./BrandMarks";
 
 interface CodeWorkspaceProps {
+  drafts: Map<string, { prompt: string; dir: string; files: string[] }>;
   t: UiStrings;
   language: AppLanguage;
-  bridge: XaLLDesktopBridge;
+  bridge: TaviDesktopBridge;
   session: CodeSession;
   initialDir: string;
   workspaceError?: string;
   recentDirs: string[];
   mcpServers: McpServerStatus[];
+  plugins: DesktopPlugin[];
   externalProviders?: ExternalApiProvider[];
   defaultModel: string;
   demoSlashOpen?: boolean;
@@ -95,19 +100,11 @@ interface CodeWorkspaceProps {
   onRegisterRunOwner: (runId: string, sessionId: string) => void;
   onOpenSettings: () => void;
   onOpenMcpSettings: () => void;
-  onOpenStore: () => void;
+  onOpenStore: (showPlugins?: boolean) => void;
   onWorkspaceDirChanged: (settings: AppSettings) => void;
 }
 
 type AgentRunRecord = CodeRunRecord;
-
-const CODE_MODELS: Array<SelectOption<string>> = [
-  { value: "xall-turbo/xallbi-nam:latest", label: "XaLLbi NaM (73B MoA · 1M)", description: "1M · 384 эксперта · 70–80 tok/s" },
-  { value: "xall-turbo/xallmi-lem:latest", label: "XaLLmi LeM (9B Full)", description: "512K · полная точность" },
-  { value: "xall-turbo/xallmi-hom:latest", label: "XaLLmi HoM (9B Compact)", description: "256K · 4.4 ГБ" },
-  { value: "xall-turbo/xallbi-ion:latest", label: "XaLLbi IoN (Full)", description: "1M · полные 4-бит" },
-  { value: "xall-turbo/xallbi-com:latest", label: "XaLLbi CoM (Compact)", description: "512K · 18.5 ГБ" },
-];
 
 function shortDirName(p: string): string {
   const clean = p.replace(/\/+$/, "");
@@ -232,25 +229,16 @@ function RunCard({
   };
 
   const extSpec = parseExternalCodeModelSpec(run.modelSpec, externalProviders);
-  const lowSpec = run.modelSpec.toLowerCase();
   const modelLabel = extSpec
     ? `${extSpec.modelId} (${extSpec.provider.name})`
     : run.modelSpec.startsWith("ext_") && run.modelSpec.includes("/")
       ? run.modelSpec.slice(run.modelSpec.indexOf("/") + 1)
-      : lowSpec.includes("nam")
-        ? "XaLLbi NaM"
-        : lowSpec.includes("com")
-          ? "XaLLbi CoM"
-          : lowSpec.includes("ion")
-            ? "XaLLbi IoN"
-            : lowSpec.includes("hom")
-              ? "XaLLmi HoM"
-              : "XaLLmi LeM";
+      : localModelLabel(run.modelSpec) ?? run.modelSpec;
 
   return (
-    <article className="code-turn">
+    <article className="code-turn" data-run={run.id} tabIndex={-1}>
       {/* User request bubble (right-aligned, matching ChatView) */}
-      <div className="code-user-row">
+      <div className="code-user-row" tabIndex={-1}>
         <div className="msg-user-bubble code-user-bubble">
           {run.files.length > 0 ? (
             <div className="msg-attachments">
@@ -267,12 +255,10 @@ function RunCard({
 
       {/* Assistant execution trace + dedicated final answer bubble */}
       <div className="code-assistant-col">
-        <div className="code-assistant-head">
+        <div className="code-assistant-head" tabIndex={-1}>
           <div className="code-assistant-identity">
-            <span className="msg-assistant-avatar">
-              <XaLLMark size={13} />
-            </span>
-            <strong className="code-assistant-name">{modelLabel}</strong>
+            <AssistantIdentity model={run.modelSpec} label={modelLabel}
+              className="code-assistant-name" live={run.status === "running"} />
             <span className="chip">{t.effortLabels[run.effort] || run.effort}</span>
             {run.megaThink ? <span className="chip accent">MegaThink</span> : null}
             {run.worktree ? <span className="chip accent">Worktree</span> : null}
@@ -339,7 +325,7 @@ function RunCard({
                       ? "var(--warn)"
                       : "var(--ok)";
                 return (
-                  <details key={step.id} className="code-trace-tool">
+                  <details key={step.id} className="code-trace-tool" tabIndex={-1} data-tool={step.id}>
                     <summary className="code-trace-tool-summary">
                       <Wrench size={12} color="var(--accent)" aria-hidden="true" />
                       <strong>{step.tool}</strong>
@@ -450,6 +436,7 @@ function RunCard({
 }
 
 export function CodeWorkspace({
+  drafts,
   t,
   language,
   bridge,
@@ -458,6 +445,7 @@ export function CodeWorkspace({
   workspaceError,
   recentDirs,
   mcpServers,
+  plugins,
   externalProviders = [],
   defaultModel,
   demoSlashOpen,
@@ -471,7 +459,11 @@ export function CodeWorkspace({
   const urlParams = useMemo(() => new URLSearchParams(window.location.search), []);
 
   const codeModelOptions = useMemo<Array<SelectOption<string>>>(() => {
-    const opts: Array<SelectOption<string>> = [...CODE_MODELS];
+    const opts: Array<SelectOption<string>> = BUILTIN_MODELS.map(({ value, label }) => ({
+      value: codeModelSpec(value),
+      label,
+      description: t.modelDescriptions[value],
+    }));
     for (const prov of externalProviders) {
       if (!prov.enabled) continue;
       const proto = protocolBadgeLabel(prov.protocol);
@@ -484,9 +476,9 @@ export function CodeWorkspace({
       }
     }
     return opts;
-  }, [externalProviders]);
+  }, [t.modelDescriptions, externalProviders]);
 
-  const [dir, setDir] = useState(session.workspaceDir || initialDir);
+  const [dir, setDir] = useState(initialDir);
   const [tree, setTree] = useState<CodeFileNode[]>([]);
   const [gitState, setGitState] = useState<CodeGitState | null>(null);
   const [diffBaseBranch, setDiffBaseBranch] = useState("");
@@ -498,7 +490,28 @@ export function CodeWorkspace({
   const [automations, setAutomations] = useState<AutomationRule[]>([]);
   const [rollingBackId, setRollingBackId] = useState<string | null>(null);
 
-  const [inspectorOpen, setInspectorOpen] = useState(urlParams.get("codeInspector") !== "hidden");
+  const split = useRef<HTMLDivElement>(null);
+  const inspectorButton = useRef<HTMLButtonElement>(null);
+  const [drawer, setDrawer] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(() => {
+    if (urlParams.has("codePanel")) return true;
+    if (urlParams.has("codeInspector")) return urlParams.get("codeInspector") !== "hidden";
+    return window.innerWidth >= 1150 && !!(session.workspaceDir || initialDir);
+  });
+  const closeInspector = () => {
+    setInspectorOpen(false);
+    inspectorButton.current?.focus({ preventScroll: true });
+  };
+  useEffect(() => {
+    if (!split.current) return;
+    const observer = new ResizeObserver(([entry]) => setDrawer(entry.contentRect.width <= 890));
+    observer.observe(split.current);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!drawer || !inspectorOpen) return;
+    split.current?.querySelector<HTMLButtonElement>(".ov-panel header button")?.focus({ preventScroll: true });
+  }, [drawer, inspectorOpen]);
   const [panelView, setPanelView] = useState<OverviewPanelView>(() => {
     const q = urlParams.get("codePanel");
     if (
@@ -517,13 +530,19 @@ export function CodeWorkspace({
     return "overview";
   });
 
-  const [prompt, setPrompt] = useState(() => (demoSlashOpen ? "/" : ""));
+  const [prompt, setPrompt] = useState(() => drafts.get(session.id)?.prompt ?? (demoSlashOpen ? "/" : ""));
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [slashActiveIdx, setSlashActiveIdx] = useState(0);
   const codeTextareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const [attachedFiles, setAttachedFiles] = useState<string[]>(() =>
-    urlParams.get("codeRunDemo") === "1" ? ["electron/apiClient.ts"] : [],
-  );
+  const [attachedFiles, setAttachedFiles] = useState<string[]>(() => {
+    const draft = drafts.get(session.id);
+    if (draft?.dir === initialDir) return draft.files;
+    return urlParams.get("codeRunDemo") === "1" ? ["electron/apiClient.ts"] : [];
+  });
+  useLayoutEffect(() => {
+    if (prompt || attachedFiles.length) drafts.set(session.id, { prompt, dir, files: attachedFiles });
+    else drafts.delete(session.id);
+  }, [drafts, session.id, prompt, dir, attachedFiles]);
   const [continueSession, setContinueSession] = useState(false);
   const [actionError, setActionError] = useState("");
   const reportError = (error: unknown) => setActionError(error instanceof Error ? error.message : String(error));
@@ -577,10 +596,11 @@ export function CodeWorkspace({
     [onMutateSession, session.id],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (initialDir === dir) return;
     setDir(initialDir);
-    setAttachedFiles(urlParams.get("codeRunDemo") === "1" ? ["electron/apiClient.ts"] : []);
-  }, [session.id, initialDir, urlParams]);
+    setAttachedFiles([]);
+  }, [initialDir]);
 
   const setModelSpec = useCallback(
     (next: string | ((cur: string) => string)) => {
@@ -640,7 +660,7 @@ export function CodeWorkspace({
           return {
             ...prev,
             runs: nextRuns,
-            xallSessionId: nextRuns.length === 0 ? undefined : prev.xallSessionId,
+            cliSessionId: nextRuns.length === 0 ? undefined : prev.cliSessionId,
             updatedAt: Date.now(),
           };
         },
@@ -705,17 +725,21 @@ export function CodeWorkspace({
 
   const attachedSet = useMemo(() => new Set(attachedFiles), [attachedFiles]);
 
+  const workspaceRequest = useRef(0);
   const loadWorkspace = async (targetDir: string, baseBranch = diffBaseBranch) => {
+    const request = ++workspaceRequest.current;
     if (!targetDir) {
       setTree([]);
       setGitState(null);
       setSideQuestions([]);
-      setArtifacts(await bridge.listWorkspaceArtifacts(""));
+      const notes = await bridge.listWorkspaceArtifacts("");
       const [nextSkills, nextInst, nextAutos] = await Promise.all([
         bridge.listSkills(undefined),
         bridge.getWorkspaceInstructions(""),
         bridge.listAutomations(undefined),
       ]);
+      if (request !== workspaceRequest.current) return;
+      setArtifacts(notes);
       setSkills(nextSkills);
       setInstructions(nextInst);
       setAutomations(nextAutos);
@@ -730,6 +754,7 @@ export function CodeWorkspace({
       bridge.getWorkspaceInstructions(targetDir),
       bridge.listAutomations(targetDir),
     ]);
+    if (request !== workspaceRequest.current) return;
     setTree(nextTree);
     setGitState(nextGit);
     setSideQuestions(nextSide);
@@ -753,8 +778,9 @@ export function CodeWorkspace({
             scope: "code",
             language,
             skills,
+            plugins,
           }),
-    [prompt, slashDismissed, language, skills],
+    [prompt, slashDismissed, language, skills, plugins],
   );
   const slashOpen = slashSuggestions.length > 0;
 
@@ -764,6 +790,8 @@ export function CodeWorkspace({
 
   useEffect(() => {
     setDiffBaseBranch("");
+    setTree([]);
+    setGitState(null);
     void loadWorkspace(dir, "").catch(reportError);
   }, [dir]);
 
@@ -777,7 +805,37 @@ export function CodeWorkspace({
     timelineEndRef.current?.scrollIntoView({ behavior: "auto" });
   }, [runs.length]);
 
-  // Listen to XaLL Code events for subagents and workspace diff refresh (main session runs are owned by App.tsx)
+  const jumpToFrame = (id: string, frame: RunFrame) => {
+    requestAnimationFrame(() => {
+      const turn = timelineEndRef.current?.parentElement?.querySelector<HTMLElement>('[data-run="' + CSS.escape(id) + '"]');
+      if (!turn) return;
+      let target: HTMLElement | null;
+      if (frame.tool) {
+        const tool = turn.querySelector<HTMLDetailsElement>('[data-tool="' + CSS.escape(frame.tool.id) + '"]');
+        const trace = tool?.closest<HTMLDetailsElement>(".code-trace-details");
+        // The browser can keep a nested details subtree hidden until the
+        // first layout after its parent opens. Seek without an accordion transition.
+        turn.dataset.seeking = "true";
+        if (trace) trace.open = true;
+        if (tool) tool.open = true;
+        target = tool?.querySelector<HTMLElement>("summary") ?? tool;
+      } else {
+        const section = frame.kind === "task" ? ".code-user-row" :
+          frame.kind === "checkpoint" ? ".code-assistant-head" : ".code-answer-bubble";
+        target = turn.querySelector<HTMLElement>(section);
+      }
+      const node = target ?? turn;
+      if (node.tagName !== "SUMMARY") node.tabIndex = -1;
+      requestAnimationFrame(() => {
+        if (!node.isConnected) return;
+        node.scrollIntoView({ block: "center" });
+        node.focus({ preventScroll: true });
+        delete turn.dataset.seeking;
+      });
+    });
+  };
+
+  // Listen to Tavi Code events for subagents and workspace diff refresh (main session runs are owned by App.tsx)
   useEffect(() => {
     return bridge.onCodeRunEvent((ev) => {
       setSubagents((prev) =>
@@ -895,7 +953,7 @@ export function CodeWorkspace({
     const usedPermission = opts?.permissionMode ?? permissionMode;
     const usedFiles = opts?.files ?? [...attachedFiles];
     const targetSessionId = session.id;
-    const resumeXallSessionId = session.xallSessionId;
+    const resumeCliSessionId = session.cliSessionId;
 
     setActionError("");
     const started = await bridge.runCodeAgent({
@@ -905,8 +963,8 @@ export function CodeWorkspace({
       effort: usedEffort,
       megaThink: usedMega,
       files: usedFiles,
-      sessionId: resumeXallSessionId,
-      continueSession: !resumeXallSessionId && usedContinue,
+      sessionId: resumeCliSessionId,
+      continueSession: !resumeCliSessionId && usedContinue,
       worktree: usedWorktree,
       permissionMode: usedPermission,
     }).catch((error: unknown) => { reportError(error); return null; });
@@ -921,7 +979,7 @@ export function CodeWorkspace({
       modelSpec: usedModel,
       effort: usedEffort,
       megaThink: usedMega,
-      continueSession: Boolean(resumeXallSessionId) || usedContinue,
+      continueSession: Boolean(resumeCliSessionId) || usedContinue,
       worktree: effectiveWorktree ?? usedWorktree,
       permissionMode: resolvedPerm ?? usedPermission,
       checkpointId,
@@ -953,7 +1011,11 @@ export function CodeWorkspace({
       }),
       true,
     );
-    setPrompt("");
+    if (!opts && clean === prompt.trim()) {
+      const draft = drafts.get(targetSessionId);
+      if (draft?.prompt === prompt) drafts.set(targetSessionId, { ...draft, prompt: "" });
+      setPrompt((current) => current === prompt ? "" : current);
+    }
   };
 
   const handleStopAgent = async () => {
@@ -1181,6 +1243,8 @@ export function CodeWorkspace({
 
   const executeCodeSlash = async (cmd: ParsedSlashCommand): Promise<boolean> => {
     const { command, args } = cmd;
+    // Namespaced plugin skills go through native review, including reruns and saved drafts.
+    if (parsePluginShortcut(cmd.raw)) return false;
 
     // Panel navigation commands
     if (command === "overview") {
@@ -1308,16 +1372,16 @@ export function CodeWorkspace({
       const md =
         language === "ru"
           ? [
-              "### Статус сессии XaLL Code",
-              `- **Модель:** \`${modelSpec}\` (Effort: \`${effort}\`${megaThink ? ", MegaThink" : ""})`,
+              "### Статус сессии Tavi Code",
+              `- **Модель:** \`${localModelLabel(modelSpec) ?? modelSpec}\` (Effort: \`${effort}\`${megaThink ? ", MegaThink" : ""})`,
               `- **Контекст:** \`${codeContextBudget.formattedUsed} / ${codeContextBudget.formattedLimit}\` (**${codeContextBudget.pct}%**) · запусков: **${runs.length}**`,
               `- **Режим доступа:** **${t.permissionLabels[permissionMode]}** (\`${permissionMode}\`)`,
               `- **Память AGENTS.md:** ${agentsLine}`,
               `- **Чекпоинты (/undo):** ${ckptCount} · **Автоматизации:** ${enabledAutos}/${automations.length}`,
             ].join("\n")
           : [
-              "### XaLL Code Session Status",
-              `- **Model:** \`${modelSpec}\` (Effort: \`${effort}\`${megaThink ? ", MegaThink" : ""})`,
+              "### Tavi Code Session Status",
+              `- **Model:** \`${localModelLabel(modelSpec) ?? modelSpec}\` (Effort: \`${effort}\`${megaThink ? ", MegaThink" : ""})`,
               `- **Context Window:** \`${codeContextBudget.formattedUsed} / ${codeContextBudget.formattedLimit}\` (**${codeContextBudget.pct}%**) · runs: **${runs.length}**`,
               `- **Permissions:** **${t.permissionLabels[permissionMode]}** (\`${permissionMode}\`)`,
               `- **AGENTS.md Memory:** ${agentsLine}`,
@@ -1351,8 +1415,8 @@ export function CodeWorkspace({
         files: [],
         answer:
           language === "ru"
-            ? `### Сжатая история XaLL Code (${older.length} запусков)\n\n${bullets}\n\n> Сессия CLI сброшена — следующий запуск стартует с чистым окном контекста.`
-            : `### Compacted XaLL Code History (${older.length} runs)\n\n${bullets}\n\n> CLI session reset — next run starts with a clean context window.`,
+            ? `### Сжатая история Tavi Code (${older.length} запусков)\n\n${bullets}\n\n> Сессия CLI сброшена — следующий запуск стартует с чистым окном контекста.`
+            : `### Compacted Tavi Code History (${older.length} runs)\n\n${bullets}\n\n> CLI session reset — next run starts with a clean context window.`,
         thinking: [],
         thinkingMs: 0,
         tools: [],
@@ -1366,7 +1430,7 @@ export function CodeWorkspace({
         session.id,
         (prev) => ({
           ...prev,
-          xallSessionId: undefined,
+          cliSessionId: undefined,
           runs: [summaryRun, ...kept],
           updatedAt: nowTs,
         }),
@@ -1442,21 +1506,7 @@ export function CodeWorkspace({
       return true;
     }
     if (command === "model") {
-      const low = args.toLowerCase();
-      if (low.includes("com")) {
-        setModelSpec("xall-turbo/xallbi-com:latest");
-      } else if (low.includes("ion") || low.includes("35")) {
-        setModelSpec("xall-turbo/xallbi-ion:latest");
-      } else if (low.includes("hom")) {
-        setModelSpec("xall-turbo/xallmi-hom:latest");
-      } else if (low.includes("lem") || low.includes("9")) {
-        setModelSpec("xall-turbo/xallmi-lem:latest");
-      } else {
-        setModelSpec((cur) => {
-          const idx = CODE_MODELS.findIndex((m) => m.value === cur);
-          return CODE_MODELS[(idx + 1) % CODE_MODELS.length].value;
-        });
-      }
+      setModelSpec((cur) => selectBuiltin(args, cur, "code"));
       return true;
     }
     if (command === "effort") {
@@ -1476,8 +1526,8 @@ export function CodeWorkspace({
       onOpenMcpSettings();
       return true;
     }
-    if (command === "store") {
-      onOpenStore();
+    if (command === "store" || command === "plugins") {
+      onOpenStore(command === "plugins");
       return true;
     }
     if (command === "help") {
@@ -1502,7 +1552,9 @@ export function CodeWorkspace({
     if (parsed) {
       const handled = await executeCodeSlash(parsed);
       if (handled) {
-        setPrompt("");
+        const draft = drafts.get(session.id);
+        if (draft?.prompt === prompt) drafts.set(session.id, { ...draft, prompt: "" });
+        setPrompt((current) => current === prompt ? "" : current);
         setSlashDismissed(false);
         return;
       }
@@ -1559,11 +1611,11 @@ export function CodeWorkspace({
   const changedFilesCount = gitState?.files.length || 0;
 
   return (
-    <section className="view-pane" aria-label={t.codeTitle}>
+    <section className="view-pane code-layout" aria-label={t.codeTitle}>
+      {workspaceError || actionError ? <p role="alert" className="code-alert">{workspaceError || actionError}</p> : null}
       {/* Compact Workspace Bar */}
       <header className="code-topbar">
-        {workspaceError || actionError ? <p role="alert" style={{ color: "var(--danger)", margin: "8px 16px" }}>{workspaceError || actionError}</p> : null}
-      <div className="code-topbar-left">
+        <div className="code-topbar-left">
           {dir ? (
             <div className="code-repo-picker">
               <FolderOpen size={15} color="var(--accent)" />
@@ -1577,9 +1629,9 @@ export function CodeWorkspace({
             </div>
           ) : null}
 
-          <button type="button" className="btn-ghost" onClick={() => void handlePickFolder()}>
-            {!dir ? <FolderOpen size={14} color="var(--accent)" /> : null}
-            {t.openFolder}
+          <button type="button" title={t.openFolder} aria-label={t.openFolder} className="btn-ghost code-choose" onClick={() => void handlePickFolder()}>
+            <FolderOpen size={15} />
+            <span>{t.openFolder}</span>
           </button>
 
           {gitState ? (
@@ -1595,7 +1647,7 @@ export function CodeWorkspace({
               {gitState.isGitRepo ? (
                 <>
                   <GitBranch size={12} color="var(--accent)" />
-                  <span>{gitState.branch}</span>
+                  <span className="code-branch" title={gitState.branch}>{gitState.branch}</span>
                 </>
               ) : (
                 <>
@@ -1606,7 +1658,7 @@ export function CodeWorkspace({
               {changedFilesCount > 0 ? (
                 <>
                   <span className="code-sep">·</span>
-                  <span>{t.filesCount(changedFilesCount)}</span>
+                  <span className="git-count">{t.filesCount(changedFilesCount)}</span>
                   <span className="diff-stat-add">+{gitState.totalAdded}</span>
                   <span className="diff-stat-del">-{gitState.totalRemoved}</span>
                 </>
@@ -1616,7 +1668,8 @@ export function CodeWorkspace({
 
           <button
             type="button"
-            className={`code-git-pill ${instructions?.repoExists ? "agents-active" : ""}`}
+            aria-label={t.agentsMdLabel}
+            className={`code-git-pill code-instructions ${instructions?.repoExists ? "agents-active" : ""}`}
             onClick={() => setAgentsModalOpen(true)}
             title={instructions?.repoExists ? t.agentsMdLoaded : t.agentsMdMissing}
           >
@@ -1651,11 +1704,11 @@ export function CodeWorkspace({
             <button
               type="button"
               className="btn-ghost"
-              onClick={() => setRuns([])}
+              onClick={() => { if (window.confirm(t.playback.clear)) setRuns([]); }}
               title={t.codeClearHistory}
+              aria-label={t.codeClearHistory}
             >
-              <Trash2 size={13} />
-              {t.codeClearHistory}
+              <Trash2 size={14} />
             </button>
           ) : null}
           <button
@@ -1670,6 +1723,7 @@ export function CodeWorkspace({
           <button
             type="button"
             className={`btn-ghost ${inspectorOpen ? "toggle-pill active" : ""}`}
+            ref={inspectorButton}
             onClick={() => setInspectorOpen((v) => !v)}
             title={t.codeToggleInspector}
             aria-label={t.codeToggleInspector}
@@ -1681,62 +1735,40 @@ export function CodeWorkspace({
       </header>
 
       {/* Main Agent-First Split Body */}
-      <div className="code-split">
-        <div className="code-agent-stage">
+      <div className="code-split" ref={split} onKeyDown={(event) => {
+        if (event.key === "Escape" && drawer && inspectorOpen && !event.defaultPrevented &&
+            !event.nativeEvent.isComposing && !document.querySelector("dialog[open], :popover-open")) {
+          event.preventDefault();
+          closeInspector();
+        }
+      }}>
+        {drawer && inspectorOpen && <div className="inspector-scrim" aria-hidden onClick={closeInspector} />}
+        <div className="code-agent-stage" inert={drawer && inspectorOpen} data-empty={!runs.length} data-folder={!!dir}>
           <div className="code-timeline scroller">
             <div className="code-timeline-inner">
               {!dir && runs.length === 0 ? (
-                <div className="code-empty">
-                  <div className="hero-emblem">
-                    <FolderOpen size={24} color="var(--accent)" />
-                  </div>
+                <div className="code-empty folder-choice">
+                  <div className="project-symbol"><FolderOpen size={31} /></div>
                   <h2>{t.codeNoFolderTitle}</h2>
                   <p>{t.codeNoFolderDesc}</p>
-                  <div style={{ display: "flex", justifyContent: "center", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      onClick={() => void handlePickFolder()}
-                    >
-                      <FolderOpen size={14} />
-                      {t.openFolder}
-                    </button>
-                    {recentDirs.slice(0, 3).map((rd) => (
-                      <button
-                        key={rd}
-                        type="button"
-                        className="btn-secondary"
-                        onClick={() => void switchDir(rd)}
-                        title={rd}
-                      >
-                        {shortDirName(rd)}
-                      </button>
-                    ))}
-                  </div>
+                  <button type="button" className="btn-primary" onClick={() => void handlePickFolder()}>
+                    <FolderOpen size={15} />{t.openFolder}
+                  </button>
+                  {recentDirs.length > 0 && (
+                    <div className="recent-folders">
+                      <small>{t.playback.recent}</small>
+                      {recentDirs.slice(0, 3).map((rd) => (
+                        <button key={rd} type="button" className="btn-ghost" onClick={() => void switchDir(rd)} title={rd}>
+                          <FolderOpen size={15} /><span>{shortDirName(rd)}</span><small>{rd}</small>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ) : runs.length === 0 ? (
                 <div className="code-empty">
-                  <div className="hero-emblem">
-                    <Terminal size={24} color="var(--accent)" />
-                  </div>
-                  <h2>{shortDirName(dir)}</h2>
-                  <p>{t.codeHeroSubtitle}</p>
-                  <div className="starter-grid">
-                    {t.codeStarters.map((st) => (
-                      <button
-                        key={st.title}
-                        type="button"
-                        className="starter-card"
-                        onClick={() => void startTask(st.prompt)}
-                      >
-                        <span className="starter-card-title">
-                          <Sparkles size={14} color="var(--accent)" />
-                          {st.title}
-                        </span>
-                        <span className="starter-card-desc">{st.desc}</span>
-                      </button>
-                    ))}
-                  </div>
+                  <ProjectFiles t={t} git={gitState} tree={tree} selected={attachedSet} onToggle={toggleAttachFile} />
+                  <h2 title={dir}>{shortDirName(dir)}</h2>
                 </div>
               ) : (
                 runs.map((run) => (
@@ -1768,6 +1800,7 @@ export function CodeWorkspace({
 
           {/* Floating Code Composer */}
           <div className="composer-wrap">
+            {runs.length > 0 && <RunHistory key={session.id} t={t} runs={runs} onJump={jumpToFrame} />}
             <div className={`composer-box ${activeRunId ? "is-streaming" : ""}`}>
               {slashOpen ? (
                 <SlashCommandMenu
@@ -1785,7 +1818,7 @@ export function CodeWorkspace({
                   {attachedFiles.map((relPath) => (
                     <span key={relPath} className="chip accent chip-pop">
                       <AtSign size={11} />
-                      {relPath}
+                      <bdi title={relPath}>{relPath}</bdi>
                       <button
                         type="button"
                         style={{ border: 0, background: "transparent", padding: 0, display: "inline-flex" }}
@@ -1826,7 +1859,7 @@ export function CodeWorkspace({
                     className={`btn-ghost ${slashOpen ? "active" : ""}`}
                     onClick={() => {
                       setSlashDismissed(false);
-                      setPrompt((prev) => (prev.startsWith("/") ? "" : "/"));
+                      setPrompt((prev) => prev.startsWith("/") ? prev.slice(1) : "/" + prev);
                       requestAnimationFrame(() => codeTextareaRef.current?.focus());
                     }}
                     title={t.slashTriggerTitle}
@@ -1836,6 +1869,7 @@ export function CodeWorkspace({
                   </button>
                   <SelectMenu
                     value={modelSpec}
+                    fallbackLabel={localModelLabel(modelSpec) ?? modelSpec}
                     options={codeModelOptions}
                     onChange={setModelSpec}
                     ariaLabel={t.modelLabel}
@@ -1855,9 +1889,10 @@ export function CodeWorkspace({
                     onClick={() => setMegaThink((v) => !v)}
                     aria-pressed={megaThink}
                     title={t.megaThinkTitle}
+                    aria-label="MegaThink"
                   >
                     <BrainCircuit size={13} />
-                    MegaThink
+                    <span>MegaThink</span>
                   </button>
                   <button
                     type="button"
@@ -1865,9 +1900,10 @@ export function CodeWorkspace({
                     onClick={() => setContinueSession((v) => !v)}
                     aria-pressed={continueSession}
                     title={t.codeContinueHint}
+                    aria-label={t.codeContinueSession}
                   >
                     <History size={13} />
-                    {t.codeContinueSession}
+                    <span>{t.codeContinueSession}</span>
                   </button>
                   <button
                     type="button"
@@ -1875,9 +1911,10 @@ export function CodeWorkspace({
                     onClick={() => setWorktree((v) => !v)}
                     aria-pressed={worktree}
                     title={t.codeWorktreeHint}
+                    aria-label={t.codeWorktree}
                   >
                     <GitBranch size={13} />
-                    {t.codeWorktree}
+                    <span>{t.codeWorktree}</span>
                   </button>
                 </div>
 
@@ -1923,6 +1960,13 @@ export function CodeWorkspace({
                 </div>
               </div>
             </div>
+            {dir && !runs.length && (
+              <CodeStarters t={t} onInsert={(value) => {
+                setPrompt((old) => old.trim() ? old.trimEnd() + "\n" + value : value);
+                setSlashDismissed(true);
+                requestAnimationFrame(() => codeTextareaRef.current?.focus());
+              }} />
+            )}
           </div>
         </div>
 
@@ -1951,9 +1995,9 @@ export function CodeWorkspace({
             activeModelSpec={modelSpec}
             activePermissionMode={permissionMode}
             onRefreshWorkspace={() => void loadWorkspace(dir)}
-            onCollapseInspector={() => setInspectorOpen(false)}
+            onCollapseInspector={closeInspector}
             onOpenMcpSettings={onOpenMcpSettings}
-            onOpenStore={onOpenStore}
+            onOpenStore={() => onOpenStore()}
             onReadSkill={handleReadSkill}
             onInsertSkillCommand={(skillId) => {
               setSlashDismissed(true);

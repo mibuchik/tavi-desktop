@@ -1,88 +1,101 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/xall-logo-lockup-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="assets/brand/xall-logo-lockup-light.svg">
-    <img src="assets/brand/xall-logo-lockup-dark.svg" alt="XaLL AI" width="380">
-  </picture>
+  <img src="public/tavi.svg" alt="Tavi" width="106">
 </p>
 
-# XaLL Desktop
+# Tavi Desktop
 
-Cross-platform Linux (Wayland / X11) and Windows desktop client for streaming chat, artifact previews, project context, and coding with the local `xall` CLI.
+[Aperfold](https://aperfold.vercel.app) builds Tavi Desktop for Linux and Windows. Chat with local or remote models, preview artifacts, and use [Tavi Code](https://github.com/mibuchik/tavi-code) to work on a project from the same window.
 
-## Quick install (Linux & Windows)
+## Installation
 
-Prebuilt binaries (`AppImage`, `.deb`, Windows NSIS `Setup.exe`, portable `.zip`) with verified `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/mibuchik/xall-desktop/releases).
+[Download a release](https://github.com/mibuchik/tavi-desktop/releases/latest) or [build the current source](#setup-and-build). Releases through v0.4.1 predate the redesign and retain their original names and branding. The installers below select the latest published release. They verify the downloaded binary against that release’s `SHA256SUMS.txt`.
 
-### Via npm (Linux x64 & Windows x64)
+| Platform | Available downloads |
+| --- | --- |
+| Linux x86_64, Wayland or X11 | AppImage or Debian package |
+| Windows x64 | NSIS installer or portable ZIP |
 
-```bash
-npx xall-desktop
-# or install globally:
-npm install -g xall-desktop
-xall-desktop
-```
+### Linux
 
-### One-line installers
+From a checkout of this repository, run the AppImage installer. You can pass a release tag as its first argument.
 
 ```bash
-# Linux x86_64 (installs SHA-256-verified AppImage + .desktop launcher)
-curl -fsSL https://github.com/mibuchik/xall-desktop/releases/latest/download/install-linux.sh | bash
+bash scripts/install-linux.sh
+tavi-desktop
 ```
+
+### Windows
+
+From a checkout of this repository, run the installer in PowerShell.
 
 ```powershell
-# Windows x64 PowerShell (downloads & runs SHA-256-verified Setup.exe)
-irm https://github.com/mibuchik/xall-desktop/releases/latest/download/install-windows.ps1 | iex
+.\scripts\install-windows.ps1
 ```
 
-> **Windows SmartScreen note:** Release installers are currently unsigned open-source builds. If SmartScreen prompts, click **More info → Run anyway** (or verify against `SHA256SUMS.txt`).
+To install manually, compare the file’s SHA-256 hash with `SHA256SUMS.txt` on the same release page. Use `sha256sum` on Linux or `Get-FileHash -Algorithm SHA256` in PowerShell. Windows builds are unsigned.
 
 ## Models and providers
 
-The app supports four XaLL model profiles through the local `xall-api` gateway. Find the model cards and weights on [Xall-AI on Hugging Face](https://huggingface.co/Xall-AI).
+Start [Tavi API](https://github.com/mibuchik/tavi-api) to use local models. The default address is `http://127.0.0.1:8787`. New installations look for the gateway key in `~/.config/tavi-api/personal.key`. You can change both under **Settings → API**.
 
-| Model | Gateway ID |
+| Model card and weights | Chat or Code command |
 | --- | --- |
-| XaLLmi LeM | `xallmi-lem` |
-| XaLLmi HoM | `xallmi-hom` |
-| XaLLbi IoN | `xallbi-ion` |
-| XaLLbi CoM | `xallbi-com` |
+| [Thread 1](https://huggingface.co/Aperfold/Thread-1-73B-GGUF) | `/model thread` |
+| [Dabl 1](https://huggingface.co/Aperfold/Dabl-1-GGUF) | `/model dabl` |
+| [Fimno 1](https://huggingface.co/Aperfold/Fimno-1-9B-GGUF) | `/model fimno` |
 
-In **Settings → API**, you can also configure OpenAI, Anthropic, Gemini, or a custom OpenAI-compatible endpoint for Chat and Code. Code requires the local `xall` CLI. Which models you can run depends on the gateway or provider you've set up.
+Desktop reuses existing profiles, CLI sessions and model files in place. If a saved built-in model has been retired, Desktop selects Fimno 1 while keeping your message text, run history and third-party model choices.
+
+For remote models, configure OpenAI, Anthropic, Gemini or a custom OpenAI-compatible endpoint in **Settings → API**. Code requires the `tavi` CLI. Set `TAVI_BIN` to its absolute path if it is installed outside `~/.local/bin`.
+
+## Workspace controls
+
+- **Ctrl+K** searches chats, code sessions, folders and actions. **Ctrl+B** toggles the sidebar. **Ctrl+N** starts a new conversation in the current chat or code workspace. On macOS, use Command instead of Ctrl.
+- **Chat map** follows the selected conversation and its branches. Drag to pan, use the zoom controls or Ctrl+wheel, and move with the arrow keys. Home and End select the first and last stops on a branch. Enter opens the message. Escape returns to the current reading position.
+- **Code** shows project files in a fan. Hover or focus a file for details, then click or press Enter to attach it. The timeline above the composer opens individual prompts, checkpoints, tool calls and results. Browsing history leaves the files alone. Use the explicit rollback action to restore a checkpoint.
+- **Arena** can hide model names until you choose an answer. Continue the conversation with the selected response after the reveal.
+- **Appearance** includes dark, light, graphite and system themes. Reduced motion follows the system preference and can also be enabled within the app. Drafts and attachments are kept in memory as you switch views.
+- **Plugins** are under Store. Use `/plugins` to open the plugin catalog from Chat or Code. Use `/store` for individual skills.
+
+Run `bun run test:workspace` on Linux to check keyboard controls, themes, reading position, file attachments, plugin previews and draft retention in an isolated Electron renderer. The test uses demo data and blocks remote requests.
 
 ## Features
 
 - **Chat, Real `/compact` & Live Context Meter:** Streams reasoning and Markdown responses with per-message telemetry (`tok/s`, `TTFT`, token count, `Local/Cloud` indicator), **Fork from here** conversation branching, live context-window usage meter (`/status`), and real history compaction (`/compact`) that summarizes older turns to reclaim context tokens.
 - **Local Arena (Compare 2 Models):** Send one prompt across two models side-by-side (auto-sequential on single GPU, parallel with cloud providers), inspect live `tok/s` & `TTFT`, and promote the winner into a full chat thread.
-- **Models & Hardware Telemetry:** Live cross-platform GPU/VRAM & RAM monitor (`nvidia-smi` + Linux AMD sysfs), automatic hardware fit recommendations, zero-telemetry **Privacy Network Audit** log, and 1-click official `Xall-AI` Hugging Face GGUF downloads with resume & SHA-256 verification.
+- **Models & Hardware Telemetry:** Live cross-platform GPU/VRAM & RAM monitor (`nvidia-smi` + Linux AMD sysfs), automatic hardware fit recommendations, zero-telemetry **Privacy Network Audit** log, and one-click GGUF downloads from Aperfold on Hugging Face with resume and SHA-256 verification. Existing installations keep working under their original filenames. Updates are saved alongside earlier releases. Only partial downloads tagged with the current SHA-256 can resume. Older untagged partials are left untouched.
 - **Projects & Local RAG (BM25 + PDF):** Attach individual files or index entire local folders (`.md`, `.txt`, code, `.pdf` via pure-JS `unpdf` — zero Docker, zero native addons) with clickable `[file:Lstart-Lend]` / `[file · p.N]` citations.
+- **Store** includes [Tavi Skills](https://github.com/mibuchik/tavi-skills) and plugin packages from the public OpenAI and Claude catalogs or a local folder. Review commands, agent prompts, skills, and MCP servers before enabling them. See the [plugin guide](docs/plugins.md) or [руководство на русском](docs/plugins.ru.md).
 - **Artifacts:** Captures HTML, SVG, Mermaid, Markdown, and code. You can switch versions, view the source, copy it, or save it to a file. Mermaid previews render offline.
 - **Code Workspace (AGENTS.md, Permissions, Checkpoints, Diff Review & Automations):**
-  - **Project Memory (`AGENTS.md` + `/init`):** Auto-discovers repo `AGENTS.md` and global `~/.config/xall/AGENTS.md`, provides a built-in editor modal, and scans repo manifests via `/init` to generate project instructions.
+  - **Project Memory (`AGENTS.md` + `/init`):** Auto-discovers repo `AGENTS.md` and global `~/.config/tavi/AGENTS.md`, provides a built-in editor modal, and scans repo manifests via `/init` to generate project instructions.
   - **Execution Permission Modes (`/permissions`):** Switch between `Read-Only` (enforced via `--agent plan` + blocked shell), `Workspace-Write`, and `Full-Auto` (auto-worktree in Git repos; explicit approval & sensitive dotfile guard when targeting `~`).
   - **Checkpoints & 1-Click `/undo`:** Captures pre-run Git or bounded folder checkpoints before mutating Code runs and offers 1-click rollback on every run card.
   - **Inline Diff Review & Base-Branch Diff:** Toggle between uncommitted changes and `git diff <base>...HEAD`, attach inline comments to specific diff lines, and batch-dispatch them to the agent to fix.
   - **Local Automations (`/automations`):** Schedule recurring local agent or shell checks with native approval dialogs, manual **Run Now**, and run history logs.
-- **Quick Entry:** Launch `xall-desktop --quick` for a floating prompt bar that hands off to a new chat. On Niri, add this binding to `~/.config/niri/config.kdl`:
+- **Quick Entry:** Launch `tavi-desktop --quick` for a floating prompt bar that hands off to a new chat. On Niri, add this binding to `~/.config/niri/config.kdl`:
 
   ```kdl
   binds {
-      Alt+Space { spawn "xall-desktop" "--quick"; }
+      Alt+Space { spawn "tavi-desktop" "--quick"; }
   }
   ```
 
 ## Setup and build
 
-Install Bun. For local XaLL chat, start `xall-api`; the default gateway is `http://127.0.0.1:8787` and the default key file is `~/.config/xall-api/personal.key`. For Code, install the `xall` CLI. You can set `XALL_BIN` if it is not installed at `~/.local/bin/xall`.
+Install Bun, then clone and build the app.
 
 ```bash
+git clone https://github.com/mibuchik/tavi-desktop.git
+cd tavi-desktop
 bun install --frozen-lockfile
 bun run typecheck
 bun run test
 bun run build
+bun run start
 ```
 
-Run `bun run start`, or use `bash scripts/install-desktop.sh` to install the application launcher and run `xall-desktop`.
+For a Linux application menu entry that launches the local build, run `bash scripts/install-desktop.sh`. Keep the checkout in place. The command is `tavi-desktop`.
 
 ## Security model
 
@@ -97,4 +110,4 @@ See [SECURITY.md](SECURITY.md) for private reporting instructions.
 
 ## License
 
-The desktop application is licensed under the [GNU Affero General Public License, version 3 or later](LICENSE) (`AGPL-3.0-or-later`). The XaLL model weights are licensed separately under Apache 2.0; see the respective model cards.
+The desktop application is licensed under the [GNU Affero General Public License, version 3 or later](LICENSE) (`AGPL-3.0-or-later`). The model cards above list the separate license terms for each set of weights.

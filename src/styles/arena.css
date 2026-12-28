@@ -1,0 +1,89 @@
+.arena-stage:not([hidden]) { display: contents; }
+.arena { container: arena / inline-size; }
+.arena header > div { flex: 1; min-width: 0; }
+.arena-mode { padding: 4px 9px; background: transparent; }
+.arena :is(.toggle-pill, .btn-secondary)[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+.compare-grid { position: relative; padding: 20px 28px 0; gap: 18px; }
+.arena-swap {
+  position: absolute;
+  left: 50%;
+  top: 48px;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 4px var(--bg-canvas);
+  border: 1px solid var(--border-default);
+}
+.arena-swap:hover { color: var(--accent); border-color: var(--accent-border); }
+.compare-col {
+  --tone: var(--accent);
+  --veil: color-mix(in srgb, var(--tone) 10%, transparent);
+  --rule: color-mix(in srgb, var(--tone) 40%, var(--border-default));
+  border-radius: 17px;
+  background: color-mix(in srgb, var(--bg-canvas) 32%, var(--bg-surface));
+}
+.compare-col[data-side="b"] { --tone: var(--sage); }
+.compare-col[data-picked="true"] { border-color: var(--tone); }
+.compare-col-head {
+  background: transparent;
+  padding: 9px 20px;
+  min-height: 56px;
+  gap: 7px;
+  justify-content: flex-start;
+}
+.compare-col-head strong { font-size: 14px; font-weight: 560; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.compare-col-head .select-trigger { max-width: calc(100% - 42px); color: var(--text-primary); font-size: 14px; font-weight: 540; }
+.compare-col-head .select-trigger svg { flex: none; color: var(--text-muted); }
+.compare-col-head :is(.chip, .shimmer-text) { margin-left: auto; font-size: 11.5px; }
+.arena-letter { display: grid; place-items: center; font: 650 14px var(--font-mono); color: var(--tone); background: var(--veil); flex: 0 0 28px; height: 28px; border-radius: 9px; }
+.arena-winner { display: inline-flex; align-items: center; margin-left: auto; font-size: 12px; color: var(--tone); gap: 4px; white-space: nowrap; }
+.compare-col-body { padding: 20px; overflow-wrap: anywhere; user-select: text; }
+.compare-col-body:focus-visible { outline-offset: -3px; }
+.compare-col-body:has(.arena-wait) {
+  background: radial-gradient(ellipse 64% 68% at 50% 48%, var(--veil), transparent 95%);
+  display: flex;
+}
+.arena-wait { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 18px; color: var(--tone); text-align: center; min-width: 0; }
+.arena-wait span { font-weight: 530; font-size: 16px; max-width: 30ch; letter-spacing: -.01em; text-wrap: balance; }
+.arena-mark { width: clamp(100px, 22cqi, 227px); height: min(25vh, 228px); }
+.arena-error { font-size: 13px; color: var(--danger); margin-bottom: 12px; }
+.compare-col-foot { min-height: 62px; padding: 12px 16px; align-items: center; flex-wrap: wrap; gap: 12px; }
+.compare-col-foot button { margin-left: auto; color: var(--tone); border-color: var(--rule); background: transparent; }
+.compare-col-foot button:hover { background: var(--veil); }
+.arena-metrics { font: 11.5px/1.55 var(--font-mono); color: var(--text-secondary); }
+.compare-composer { border: 0; padding: 18px 28px 24px; justify-content: center; }
+.compare-composer .composer-box { flex: 1; max-width: 920px; }
+.compare-composer .composer-controls > svg { color: var(--text-muted); margin-left: 8px; }
+.compare-composer .composer-controls { flex-wrap: nowrap; }
+.compare-composer .composer-controls[inert] { opacity: .68; }
+.compare-composer .composer-controls .toggle-pill { flex: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .arena-wait[data-live="true"] .arena-mark { animation: orbit 15s linear infinite; }
+}
+@keyframes orbit { to { rotate: 1turn; } }
+@container arena (max-width: 855px) {
+  .arena-mode { display: none; }
+  .compare-grid { padding-inline: 16px; gap: 12px; }
+  .compare-col-head { padding-inline: 17px; }
+  .compare-col-body { padding: 14px; }
+  .compare-composer { padding-inline: 16px; }
+  .compare-col-foot { gap: 7px; }
+  .compare-col-foot .arena-metrics { flex: 1 0 100%; }
+}
+@media (height <= 720px) {
+  .arena-mark { height: 18vh; }
+  .arena-wait { gap: 10px; }
+  .compare-composer { padding-block: 12px; }
+  .compare-grid { padding-top: 12px; }
+  .arena-swap { top: 40px; }
+  .compare-col-foot { padding-block: 7px; }
+}

@@ -40,7 +40,7 @@ export function ArtifactPane({
     setPreviewUrl("");
     if (!canPreview) return;
     const html = buildSandboxDocument(artifact, theme);
-    const bridge = window.xallDesktop;
+    const bridge = window.taviDesktop;
     if (bridge?.createArtifactPreview && bridge.releaseArtifactPreview) {
       const release = bridge.releaseArtifactPreview;
       let disposed = false;
@@ -100,19 +100,21 @@ export function ArtifactPane({
               <button
                 type="button"
                 className={viewMode === "preview" ? "active" : ""}
+                title={t.preview} aria-label={t.preview} aria-pressed={viewMode === "preview"}
                 onClick={() => setViewMode("preview")}
               >
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                  <Eye size={12} /> {t.preview}
+                  <Eye size={13} /><span>{t.preview}</span>
                 </span>
               </button>
               <button
                 type="button"
                 className={viewMode === "code" ? "active" : ""}
+                title={t.code} aria-label={t.code} aria-pressed={viewMode === "code"}
                 onClick={() => setViewMode("code")}
               >
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                  <Code2 size={12} /> {t.code}
+                  <Code2 size={13} /><span>{t.code}</span>
                 </span>
               </button>
             </div>

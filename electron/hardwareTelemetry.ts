@@ -121,35 +121,21 @@ export function recommendModelFits(
   vramGb: number,
   ramGb: number,
 ): Record<string, { badge: HardwareFitBadge; noteRu: string; noteEn: string }> {
-  const hom: { badge: HardwareFitBadge; noteRu: string; noteEn: string } =
-    vramGb >= 7.5
-      ? { badge: "ideal", noteRu: "100% GPU · 256K @ 54–60 t/s", noteEn: "100% GPU · 256K @ 54–60 t/s" }
-      : vramGb >= 5.5
-        ? { badge: "ideal", noteRu: "100% GPU · 64K @ 57.8 t/s", noteEn: "100% GPU · 64K @ 57.8 t/s" }
-        : { badge: "hybrid", noteRu: "CPU/гибрид (мало VRAM)", noteEn: "CPU/hybrid offload" };
-
-  const lem: { badge: HardwareFitBadge; noteRu: string; noteEn: string } =
+  const fimno: { badge: HardwareFitBadge; noteRu: string; noteEn: string } =
     vramGb >= 11.5
       ? { badge: "ideal", noteRu: "100% GPU · 512K @ 51–53 t/s", noteEn: "100% GPU · 512K @ 51–53 t/s" }
       : vramGb >= 7.5
         ? { badge: "hybrid", noteRu: "512K гибрид (--fit on · 16 t/s)", noteEn: "512K hybrid (--fit on · 16 t/s)" }
         : { badge: "tight", noteRu: "Рекомендуется от 8 ГБ VRAM", noteEn: "8+ GB VRAM recommended" };
 
-  const com: { badge: HardwareFitBadge; noteRu: string; noteEn: string } =
-    ramGb < 22
-      ? { badge: "insufficient", noteRu: "Нужно от 24 ГБ RAM (19.5 ГБ)", noteEn: "Needs 24+ GB RAM (19.5 GB)" }
-      : vramGb >= 5.5
-        ? { badge: "cpu-moe", noteRu: "512K–1M через --cpu-moe (~20 t/s)", noteEn: "512K–1M via --cpu-moe (~20 t/s)" }
-        : { badge: "tight", noteRu: "CPU-only MoE (медленнее)", noteEn: "CPU-only MoE (slower)" };
-
-  const ion: { badge: HardwareFitBadge; noteRu: string; noteEn: string } =
+  const dabl: { badge: HardwareFitBadge; noteRu: string; noteEn: string } =
     ramGb < 30
       ? { badge: "insufficient", noteRu: "Нужно от 32–48 ГБ RAM (32 ГБ)", noteEn: "Needs 32–48+ GB RAM (32 GB)" }
       : vramGb >= 7.5
         ? { badge: "cpu-moe", noteRu: "1M нативно через --cpu-moe (15–20 t/s)", noteEn: "1M native via --cpu-moe (15–20 t/s)" }
         : { badge: "tight", noteRu: "Нужно 8+ ГБ VRAM для KV 1M", noteEn: "8+ GB VRAM needed for 1M KV" };
 
-  const nam: { badge: HardwareFitBadge; noteRu: string; noteEn: string } =
+  const thread: { badge: HardwareFitBadge; noteRu: string; noteEn: string } =
     ramGb < 28
       ? { badge: "insufficient", noteRu: "Нужно от 32 ГБ RAM (24.3 ГБ MoA)", noteEn: "Needs 32+ GB RAM (24.3 GB MoA)" }
       : vramGb >= 7.5
@@ -157,11 +143,9 @@ export function recommendModelFits(
         : { badge: "tight", noteRu: "Нужно 8+ ГБ VRAM для MoE кэша и 1M KV", noteEn: "8+ GB VRAM needed for MoE cache & 1M KV" };
 
   return {
-    "xallbi-nam": nam,
-    "xallmi-hom": hom,
-    "xallmi-lem": lem,
-    "xallbi-com": com,
-    "xallbi-ion": ion,
+    "xallbi-nam": thread,
+    "xallmi-lem": fimno,
+    "xallbi-ion": dabl,
   };
 }
 

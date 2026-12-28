@@ -1,5 +1,6 @@
 import fs from "node:fs";
-import os from "node:os";
+import { cliConfig, isRecord } from "./cliConfig";
+import { defaultCliConfigPath } from "./profilePaths";
 import path from "node:path";
 import { parseExternalCodeModelSpec, providerEnvVarName } from "../src/lib/externalProviders";
 import type { ExternalApiProvider } from "../src/lib/types";
@@ -164,8 +165,8 @@ export class ProviderSecretsStore {
   }
 
   /**
-   * Build process-scoped env vars (`XALL_EXT_KEY_<SLUG>`) for spawning `xall` CLI
-   * without writing raw API keys into `~/.config/xall/xall.json`.
+   * Build process-scoped env vars (`TAVI_EXT_KEY_<SLUG>`) for spawning `tavi` CLI
+   * without writing raw API keys into `~/.config/tavi/tavi.json`.
    */
   buildCodeEnvOverrides(providers: readonly ExternalApiProvider[], modelSpec: string): Record<string, string> {
     const selected = parseExternalCodeModelSpec(modelSpec, providers);
@@ -182,48 +183,26 @@ export class ProviderSecretsStore {
   }
 }
 
-export function defaultXallCliConfigPath(): string {
-  const xdg = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
-  return path.join(xdg, "xall", "xall.json");
-}
-
-function xallPackageForProtocol(protocol: ExternalApiProvider["protocol"]): string {
-  if (protocol === "anthropic") return "@xall-ai/ai/providers/anthropic-compatible";
-  if (protocol === "gemini") return "@xall-ai/ai/providers/google";
-  return "@xall-ai/ai/providers/openai-compatible";
+// Provider module IDs are part of the CLI config format.
+function cliPackageForProtocol(protocol: ExternalApiProvider["protocol"], configPath: string): string {
+  const scope = path.basename(configPath).startsWith("xall.") ? "@xall-ai" : "@aperfold";
+  const adapter = protocol === "anthropic" ? "anthropic-compatible" :
+    protocol === "gemini" ? "google" : "openai-compatible";
+  return `${scope}/ai/providers/${adapter}`;
 }
 
 /**
- * Synchronize Desktop's managed external providers (`ext_*`) into `~/.config/xall/xall.json`
- * so the Code tab can run any external model via `xall run -m ext_<slug>/<modelId>`.
- * Raw secrets are NEVER written to `xall.json` — only `{env:XALL_EXT_KEY_...}` references.
+ * Synchronize Desktop's managed external providers (`ext_*`) into `~/.config/tavi/tavi.json`
+ * so the Code tab can run any external model via `tavi run -m ext_<slug>/<modelId>`.
+ * Raw secrets are NEVER written to `tavi.json` — only `{env:TAVI_EXT_KEY_...}` references.
  */
-export function syncExternalProvidersToXallConfig(
+export function syncExternalProvidersToCliConfig(
   providers: readonly ExternalApiProvider[],
-  configPath: string = defaultXallCliConfigPath(),
+  configPath: string = defaultCliConfigPath(),
 ): void {
-  const stat = fs.lstatSync(configPath, { throwIfNoEntry: false });
-  if (!stat) return;
-  if (!stat.isFile() || stat.size > 2_000_000) throw new Error("Invalid XaLL CLI config file");
-  let parsed: Record<string, unknown>;
-  try {
-    parsed = JSON.parse(fs.readFileSync(configPath, "utf-8")) as Record<string, unknown>;
-  } catch {
-    return;
-  }
-  if (!parsed || typeof parsed !== "object") return;
-
-  const existingProviders =
-    parsed.providers && typeof parsed.providers === "object"
-      ? { ...(parsed.providers as Record<string, unknown>) }
-      : {};
-
-  // Remove previously managed Desktop external entries (`ext_*`) while preserving xall-turbo/ollama/manual providers
-  for (const key of Object.keys(existingProviders)) {
-    if (key.startsWith("ext_")) {
-      delete existingProviders[key];
-    }
-  }
+  const config = cliConfig(configPath);
+  if (!config) return;
+  const stale = new Set(Object.keys(config.providers).filter(id => id.startsWith("ext_")));
 
   for (const p of providers) {
     if (!p.enabled || !p.id.startsWith("ext_") || p.models.length === 0) continue;
@@ -253,51 +232,46 @@ export function syncExternalProvidersToXallConfig(
 
     const providerBlock: Record<string, unknown> = {
       name: p.name,
-      package: xallPackageForProtocol(p.protocol),
+      package: cliPackageForProtocol(p.protocol, configPath),
       settings,
       models: modelsMap,
     };
     if (p.hasKey) {
       providerBlock.env = [envVar];
     }
-    existingProviders[p.id] = providerBlock;
+    stale.delete(p.id);
+    if (JSON.stringify(config.providers[p.id]) !== JSON.stringify(providerBlock)) {
+      config.update([p.id], providerBlock);
+    }
   }
 
-  parsed.providers = existingProviders;
-  const tmp = `${configPath}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, `${JSON.stringify(parsed, null, 2)}\n`, { encoding: "utf-8", mode: 0o600, flag: "wx" });
-  fs.renameSync(tmp, configPath);
+  for (const id of stale) config.update([id], undefined);
+  config.save();
 }
 
 const LOCAL_MODEL_LIMITS: Record<string, { context: number; output: number }> = {
   "xallbi-nam:latest": { context: 1048576, output: 16384 },
   "xallmi-lem:latest": { context: 524288, output: 16384 },
-  "xallmi-hom:latest": { context: 262144, output: 16384 },
   "xallbi-ion:latest": { context: 1048576, output: 16384 },
-  "xallbi-com:latest": { context: 524288, output: 16384 },
 };
 
 /**
- * Keep the local `xall-turbo` provider in `~/.config/xall/xall.json` routed through
- * the unified `xall-api` gateway (e.g. `http://127.0.0.1:8787/v1`) instead of a single
- * backend port (`11435`), so all 4 local models (`LeM`, `HoM`, `IoN`, `CoM`) and
+ * Keep the local provider in `~/.config/tavi/tavi.json` routed through
+ * the unified Tavi API gateway (e.g. `http://127.0.0.1:8787/v1`) instead of a single
+ * backend port (`11435`), so local models and
  * exclusive VRAM unloading work identically in Code and Chat.
  * Never writes raw secrets — only `{file:<keyPath>}` references.
  */
-export function syncLocalGatewayToXallConfig(
+export function syncLocalGatewayToCliConfig(
   apiUrl: string,
   keyPath: string,
-  configPath: string = defaultXallCliConfigPath(),
+  configPath: string = defaultCliConfigPath(),
 ): boolean {
-  const stat = fs.lstatSync(configPath, { throwIfNoEntry: false });
-  if (!stat || !stat.isFile() || stat.size > 2_000_000) return false;
-  let parsed: Record<string, unknown>;
-  try {
-    parsed = JSON.parse(fs.readFileSync(configPath, "utf-8")) as Record<string, unknown>;
-  } catch {
-    return false;
-  }
-  if (!parsed || typeof parsed !== "object") return false;
+  const config = cliConfig(configPath);
+  if (!config?.localProvider) return false;
+  const id = config.localProvider;
+  const provider = config.providers[id];
+  if (!isRecord(provider)) return false;
 
   let normalizedApi: string;
   try {
@@ -309,61 +283,24 @@ export function syncLocalGatewayToXallConfig(
   const cleanKeyPath = typeof keyPath === "string" ? keyPath.trim() : "";
   const desiredApiKey = cleanKeyPath ? `{file:${cleanKeyPath}}` : undefined;
 
-  const providers =
-    parsed.providers && typeof parsed.providers === "object"
-      ? (parsed.providers as Record<string, unknown>)
-      : null;
-  if (!providers) return false;
+  const settings = isRecord(provider.settings) ? provider.settings : {};
+  if (settings.baseURL !== desiredBaseUrl) config.update([id, "settings", "baseURL"], desiredBaseUrl);
+  if (desiredApiKey && settings.apiKey !== desiredApiKey) config.update([id, "settings", "apiKey"], desiredApiKey);
 
-  const turbo = providers["xall-turbo"];
-  if (!turbo || typeof turbo !== "object") return false;
-  const turboObj = turbo as Record<string, unknown>;
-  const settings =
-    turboObj.settings && typeof turboObj.settings === "object"
-      ? (turboObj.settings as Record<string, unknown>)
-      : {};
-
-  let changed = false;
-  if (settings.baseURL !== desiredBaseUrl) {
-    settings.baseURL = desiredBaseUrl;
-    changed = true;
-  }
-  if (desiredApiKey && settings.apiKey !== desiredApiKey) {
-    settings.apiKey = desiredApiKey;
-    changed = true;
-  }
-  turboObj.settings = settings;
-
-  const models =
-    turboObj.models && typeof turboObj.models === "object"
-      ? (turboObj.models as Record<string, unknown>)
-      : null;
-  if (models) {
-    for (const [modelId, targetLimit] of Object.entries(LOCAL_MODEL_LIMITS)) {
-      const entry = models[modelId];
-      if (entry && typeof entry === "object") {
-        const entryObj = entry as Record<string, unknown>;
-        const curLimit = entryObj.limit as { context?: number; output?: number } | undefined;
-        if (!curLimit || curLimit.context !== targetLimit.context || curLimit.output !== targetLimit.output) {
-          entryObj.limit = { ...targetLimit };
-          changed = true;
-        }
-        // Remove stale per-model baseURL overrides (e.g. direct :11436) so all 4 models route through unified xall-api
-        const modelSettings = entryObj.settings as Record<string, unknown> | undefined;
-        if (modelSettings && typeof modelSettings === "object" && "baseURL" in modelSettings) {
-          delete modelSettings.baseURL;
-          if (Object.keys(modelSettings).length === 0) {
-            delete entryObj.settings;
-          }
-          changed = true;
-        }
-      }
+  const models = isRecord(provider.models) ? provider.models : {};
+  for (const [modelId, targetLimit] of Object.entries(LOCAL_MODEL_LIMITS)) {
+    const entry = models[modelId];
+    if (!isRecord(entry)) continue;
+    const keys = [id, "models", modelId];
+    const limit = isRecord(entry.limit) ? entry.limit : {};
+    if (limit.context !== targetLimit.context || limit.output !== targetLimit.output) {
+      config.update([...keys, "limit"], { ...limit, ...targetLimit });
+    }
+    // A stale per-model URL would bypass the configured gateway.
+    if (isRecord(entry.settings) && "baseURL" in entry.settings) {
+      const tail = Object.keys(entry.settings).length === 1 ? ["settings"] : ["settings", "baseURL"];
+      config.update([...keys, ...tail], undefined);
     }
   }
-
-  if (!changed) return false;
-  const tmp = `${configPath}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, `${JSON.stringify(parsed, null, 2)}\n`, { encoding: "utf-8", mode: 0o600, flag: "wx" });
-  fs.renameSync(tmp, configPath);
-  return true;
+  return config.save();
 }

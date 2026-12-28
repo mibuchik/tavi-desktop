@@ -1,0 +1,61 @@
+.motion-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 22px;
+  cursor: pointer;
+}
+.motion-setting small { display: block; max-width: 58ch; margin-top: 5px; font-size: 12px; line-height: 1.5; color: var(--text-muted); }
+.motion-setting input {
+  appearance: none;
+  flex: none;
+  width: 42px;
+  height: 24px;
+  border-radius: 16px;
+  border: 1px solid var(--control-border);
+  background: var(--bg-hover);
+  padding: 3px;
+  cursor: pointer;
+}
+.motion-setting input::before {
+  content: "";
+  display: block;
+  background: var(--text-secondary);
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+}
+.motion-setting input:checked { background: var(--accent); border-color: var(--accent); }
+.motion-setting input:checked::before { background: var(--accent-ink); transform: translateX(18px); }
+.motion-setting input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+:root[data-reduce-motion] *,
+:root[data-reduce-motion] *::before,
+:root[data-reduce-motion] *::after,
+:root[data-reduce-motion] *::backdrop,
+:root[data-reduce-motion] details::details-content {
+  transition: none !important;
+  animation: none !important;
+  scroll-behavior: auto !important;
+}
+:root[data-reduce-motion] .shimmer-text { background: none; color: var(--accent); }
+:root[data-reduce-motion] :is(
+  .signal-mark[data-typing] > .tavi-mark, .send-btn:hover svg, .artifact-chip-card:hover, .theme-card:hover,
+  .prompt-starters button:hover, .pop-item:hover, .project-card:hover,
+  .btn-ghost:active, .btn-primary:active, .btn-secondary:active, .new-chat-btn:active,
+  .toggle-pill:active, .select-trigger:active, .send-btn:active, .win-btn:active, .code-git-pill:active
+) { transform: none !important; }
+:root[data-reduce-motion] .file-fan button:is(:hover, :focus-visible) .file-sheet {
+  transform: translateY(var(--rise)) rotate(var(--tilt));
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after, *::backdrop, details::details-content {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+  .file-fan button:is(:hover, :focus-visible) .file-sheet { transform: translateY(var(--rise)) rotate(var(--tilt)); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .motion-setting input::before { transition: transform .16s ease; }
+}

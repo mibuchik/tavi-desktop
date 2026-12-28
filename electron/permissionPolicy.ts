@@ -17,6 +17,8 @@ export const SENSITIVE_HOME_REL_PATHS: readonly string[] = [
   ".kube",
   ".docker",
   ".cache/huggingface",
+  ".local/share/tavi-desktop",
+  ".local/share/tavi-api",
   ".local/share/xall-desktop",
   ".local/share/xall-api",
   ".netrc",
@@ -101,7 +103,7 @@ export function resolvePermissionPlan(params: {
       effectiveWorktree: false,
       requiresHomeFullAutoApproval: false,
       promptGuard: [
-        "[XaLL Execution Policy: READ-ONLY]",
+        "[Tavi Code Execution Policy: READ-ONLY]",
         "- You are strictly limited to reading, searching, analyzing, reviewing, and planning.",
         "- NEVER modify, create, rename, or delete any file, and NEVER run mutating shell or git commands.",
         homeBlockNotice,
@@ -125,8 +127,8 @@ export function resolvePermissionPlan(params: {
       requiresHomeFullAutoApproval: isHomeWorkspace,
       promptGuard: [
         isHomeWorkspace
-          ? "[XaLL Execution Policy: FULL-AUTO (HOME DIRECTORY — SENSITIVE PATHS LOCKED)]"
-          : "[XaLL Execution Policy: FULL-AUTO]",
+          ? "[Tavi Code Execution Policy: FULL-AUTO (HOME DIRECTORY — SENSITIVE PATHS LOCKED)]"
+          : "[Tavi Code Execution Policy: FULL-AUTO]",
         "- Execute end-to-end inside the active workspace, verify changes with tests/build checks, and keep edits minimal and reversible.",
         effectiveWorktree
           ? "- Running in isolated Git worktree mode for safety."
@@ -147,7 +149,7 @@ export function resolvePermissionPlan(params: {
     effectiveWorktree: Boolean(params.requestedWorktree && params.isGitRepo),
     requiresHomeFullAutoApproval: false,
     promptGuard: [
-      "[XaLL Execution Policy: WORKSPACE-WRITE]",
+      "[Tavi Code Execution Policy: WORKSPACE-WRITE]",
       "- Restrict all file reads and writes strictly to the active workspace directory.",
       "- Avoid destructive operations (rm -rf, git reset --hard, force pushes) unless explicitly requested.",
       homeBlockNotice,

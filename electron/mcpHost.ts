@@ -1,9 +1,11 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { codeAgentEnvironment } from "./codeRunner";
 import type { McpServerConfig, McpServerStatus, McpToolDef } from "../src/lib/types";
 import { defaultConfigDir } from "./store";
+import { MAX_MCP_FRAME, mcpToolResult, mcpTools } from "./mcpProtocol";
 
 interface McpConfigFile {
   mcpServers: Record<string, McpServerConfig>;
@@ -30,20 +32,21 @@ interface PendingRpc {
   timer: NodeJS.Timeout;
 }
 
-class StdioMcpConnection {
+export class StdioMcpConnection {
   readonly name: string;
   readonly config: McpServerConfig;
   private proc: ChildProcessWithoutNullStreams | null = null;
   private nextId = 1;
   private pending = new Map<number, PendingRpc>();
   private buffer = "";
+  private directory?: string;
   connected = false;
   error?: string;
   tools: McpToolDef[] = [];
 
-  constructor(name: string, config: McpServerConfig) {
+  constructor(name: string, config: McpServerConfig, private readonly plugin = false) {
     this.name = name;
-    this.config = config;
+    this.config = validatedConfig(config);
   }
 
   async connect(timeoutMs = 12_000): Promise<void> {
@@ -53,11 +56,20 @@ class StdioMcpConnection {
       return;
     }
     try {
+      if (this.plugin) this.directory = fs.mkdtempSync(path.join(os.tmpdir(), "tavi-plugin-"));
+      const cwd = this.directory || process.cwd();
+      const env = codeAgentEnvironment(cwd, this.config.env);
+      if (this.plugin) env.PATH = (env.PATH || "").split(path.delimiter).filter(path.isAbsolute).join(path.delimiter);
       this.proc = spawn(this.config.command, this.config.args || [], {
-        env: codeAgentEnvironment(process.cwd(), this.config.env),
+        env, cwd, shell: false, windowsHide: true,
+        detached: this.plugin && process.platform !== "win32",
         stdio: ["pipe", "pipe", "pipe"],
       });
 
+      this.proc.stdin.on("error", (err) => {
+        this.error = err.message;
+        this.close();
+      });
       this.proc.stdout.setEncoding("utf-8");
       this.proc.stdout.on("data", (chunk: string) => this.handleStdout(chunk));
       this.proc.stderr.on("data", () => {
@@ -74,6 +86,7 @@ class StdioMcpConnection {
           this.error = `Server exited with code ${code}`;
         }
         this.rejectAll(new Error(`MCP server '${this.name}' exited (${code})`));
+        if (this.plugin) this.close();
       });
 
       await this.request(
@@ -81,21 +94,14 @@ class StdioMcpConnection {
         {
           protocolVersion: "2024-11-05",
           capabilities: {},
-          clientInfo: { name: "xall-desktop", version: "0.1.0" },
+          clientInfo: { name: "tavi-desktop", version: "0.1.0" },
         },
         timeoutMs,
       );
       this.notify("notifications/initialized", {});
-      const listRes = (await this.request("tools/list", {}, timeoutMs)) as {
-        tools?: Array<{ name: string; description?: string; inputSchema?: Record<string, unknown> }>;
-      };
-      this.tools = (listRes?.tools || []).map((t) => ({
-        serverName: this.name,
-        name: t.name,
-        fullName: `mcp__${this.name}__${t.name}`.replace(/[^a-zA-Z0-9_-]/g, "_"),
-        description: t.description || "",
-        inputSchema: t.inputSchema || { type: "object", properties: {} },
-      }));
+      const listRes = await this.request("tools/list", {}, timeoutMs);
+      if (!this.proc) throw new Error("MCP connection closed");
+      this.tools = mcpTools(this.name, listRes);
       this.connected = true;
       this.error = undefined;
     } catch (err) {
@@ -109,7 +115,13 @@ class StdioMcpConnection {
   }
 
   private handleStdout(chunk: string): void {
+    if (!this.proc) return;
     this.buffer += chunk;
+    if (this.buffer.length > MAX_MCP_FRAME) {
+      this.error = "MCP frame too large";
+      this.close();
+      return;
+    }
     let idx: number;
     while ((idx = this.buffer.indexOf("\n")) !== -1) {
       const line = this.buffer.slice(0, idx).trim();
@@ -166,27 +178,34 @@ class StdioMcpConnection {
   }
 
   async callTool(toolName: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
-    const res = (await this.request("tools/call", { name: toolName, arguments: args }, 30_000)) as {
-      content?: Array<{ type?: string; text?: string }>;
-      isError?: boolean;
-    };
-    const parts = (res?.content || []).map((c) => (typeof c.text === "string" ? c.text : JSON.stringify(c)));
-    return {
-      text: parts.join("\n") || "(empty tool output)",
-      isError: Boolean(res?.isError),
-    };
+    return mcpToolResult(await this.request("tools/call", { name: toolName, arguments: args }, 30_000));
   }
 
   close(): void {
     this.rejectAll(new Error("MCP connection closed"));
     if (this.proc) {
-      try {
-        this.proc.kill("SIGTERM");
-      } catch {
-        // ignore
-      }
+      const proc = this.proc;
       this.proc = null;
+      proc.stdin.end();
+      try {
+        if (this.plugin && process.platform !== "win32" && proc.pid) {
+          // Package runners can leave their MCP subprocess alive when just the parent exits.
+          process.kill(-proc.pid, "SIGTERM");
+          const group = -proc.pid;
+          setTimeout(() => {
+            try { process.kill(group, "SIGKILL"); } catch { /* Already stopped. */ }
+          }, 800).unref();
+        } else proc.kill("SIGTERM");
+      } catch {
+        // The process may have exited first.
+      }
     }
+    if (this.directory) {
+      try { fs.rmdirSync(this.directory); } catch { /* Never recursively delete a plugin's output. */ }
+      this.directory = undefined;
+    }
+    this.buffer = "";
+    this.tools = [];
     this.connected = false;
   }
 

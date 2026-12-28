@@ -7,7 +7,7 @@ import { DesktopStore } from "../electron/store";
 const tmpDirs: string[] = [];
 
 function makeTempStore(): DesktopStore {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xall-desktop-store-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tavi-desktop-store-"));
   tmpDirs.push(dir);
   return new DesktopStore(path.join(dir, "state.json"));
 }
@@ -20,6 +20,57 @@ afterEach(() => {
 });
 
 describe("DesktopStore", () => {
+  it("migrates unsupported built-in metadata on open without losing messages, runs or external IDs", () => {
+    const store = makeTempStore();
+    const model = "xallmi-missing";
+    const modelSpec = "xall-turbo/xallbi-unknown:latest#high";
+    const supportedSpec = "tavi-turbo/xallmi-lem:latest";
+    const external = "ext:ext_custom:xallmi-missing";
+    const messages = [
+      { id: "question", role: "user", content: model, createdAt: 1 },
+      { id: "answer", role: "assistant", model, content: "saved answer", createdAt: 2 },
+      { id: "remote", role: "assistant", model: external, content: "saved external", createdAt: 3 },
+    ];
+    const thread = store.createThread();
+    const code = store.createCodeSession();
+    const prev = JSON.parse(fs.readFileSync(store.filePath, "utf8"));
+    prev.settings.defaultModel = model;
+    Object.assign(prev.threads[0], { model, messages });
+    Object.assign(prev.codeSessions[0], {
+      modelSpec,
+      runs: [{ id: "run", modelSpec, status: "done", answer: "Do not change" }],
+    });
+    prev.sideQuestions = [{ model, workspaceDir: "", answer: "saved" }];
+    prev.automations = [{ modelSpec, workspaceDir: "", runs: [] }];
+    fs.writeFileSync(store.filePath, JSON.stringify(prev));
+
+    const reloaded = new DesktopStore(store.filePath);
+    const saved = JSON.parse(fs.readFileSync(store.filePath, "utf8"));
+    expect(saved.settings.defaultModel).toBe("xallmi-lem");
+    expect(saved.threads[0].messages).toEqual([messages[0], { ...messages[1], model: "xallmi-lem" }, messages[2]]);
+    expect(saved.codeSessions[0].runs[0]).toEqual({ ...prev.codeSessions[0].runs[0], modelSpec: supportedSpec });
+    expect(saved.automations[0].modelSpec).toBe(supportedSpec);
+    expect(saved.sideQuestions[0]).toEqual({ ...prev.sideQuestions[0], model: "xallmi-lem" });
+    expect(reloaded.createThread().model).toBe("xallmi-lem");
+    expect(reloaded.getThread(thread.id)?.model).toBe("xallmi-lem");
+    expect(reloaded.forkThread(thread.id, "answer")?.model).toBe("xallmi-lem");
+    expect(reloaded.getCodeSession(code.id)?.modelSpec).toBe(supportedSpec);
+  });
+
+  it("validates new metadata but preserves supported, automatic and external choices", () => {
+    const store = makeTempStore();
+    expect(store.updateSettings({ defaultModel: "xallbi-unknown" }).defaultModel).toBe("xallmi-lem");
+    for (const id of ["xallbi-nam-73b:latest", "xall-ion", "xall-lem#high", "xall-fast", "ext:custom:xallbi-invalid"]) {
+      expect(store.createThread({ model: id }).model).toBe(id);
+    }
+    const thread = store.createThread({ model: "xall-auto" });
+    expect(thread.model).toBe("xall-auto");
+    expect(store.updateThread(thread.id, { model: "xallmi-invalid" })?.model).toBe("xallmi-lem");
+    expect(store.createCodeSession({ modelSpec: "ext_custom/xallmi-invalid" }).modelSpec).toBe("ext_custom/xallmi-invalid");
+    expect(store.createCodeSession({ modelSpec: "ollama/command-r" }).modelSpec).toBe("ollama/command-r");
+    expect(store.createCodeSession({ modelSpec: "xall-turbo/xallbi-nam:latest" }).modelSpec).toBe("xall-turbo/xallbi-nam:latest");
+  });
+
   it("persists threads, auto-titles on first user message, and reloads cleanly", () => {
     const store = makeTempStore();
     const thread = store.createThread({ model: "xallmi-lem", effort: "high" });
@@ -73,7 +124,7 @@ describe("DesktopStore", () => {
     expect(store.listWorkspaceNotes("/tmp/demo-proj")).toHaveLength(0);
 
     // Legacy homedir default migrates cleanly when recentWorkspaces is empty
-    const legacyDir = fs.mkdtempSync(path.join(os.tmpdir(), "xall-desktop-legacy-"));
+    const legacyDir = fs.mkdtempSync(path.join(os.tmpdir(), "tavi-desktop-legacy-"));
     tmpDirs.push(legacyDir);
     const legacyFile = path.join(legacyDir, "state.json");
     fs.writeFileSync(
@@ -90,14 +141,14 @@ describe("DesktopStore", () => {
     expect(migrated.getSettings().workspaceDir).toBe("");
   });
 
-  it("persists CodeSession chat history, xallSessionId, and sanitizes stale running entries on reload", () => {
+  it("persists CodeSession chat history, cliSessionId, and sanitizes stale running entries on reload", () => {
     const store = makeTempStore();
     const sess = store.createCodeSession({ workspaceDir: "/tmp/proj-a", title: "Fix auth bug" });
     expect(sess.title).toBe("Fix auth bug");
     expect(sess.workspaceDir).toBe("/tmp/proj-a");
 
     store.updateCodeSession(sess.id, {
-      xallSessionId: "ses_xyz789",
+      cliSessionId: "ses_xyz789",
       runs: [
         {
           id: "run_1",
@@ -140,7 +191,7 @@ describe("DesktopStore", () => {
 
     const reloaded = new DesktopStore(store.filePath);
     const loaded = reloaded.getCodeSession(sess.id);
-    expect(loaded?.xallSessionId).toBe("ses_xyz789");
+    expect(loaded?.cliSessionId).toBe("ses_xyz789");
     expect(loaded?.runs).toHaveLength(2);
     expect(loaded?.runs[0].status).toBe("done");
     expect(loaded?.runs[1].status).toBe("error");

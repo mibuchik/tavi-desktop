@@ -1,0 +1,266 @@
+/* The same short push and soft landing recur across the window. Elements
+   remain in their final layout and can be clicked throughout a transition. */
+:root {
+  --glide: cubic-bezier(.18,.78,.21,1);
+  --settle: linear(0, .18 6%, .74 24%, .96 39%, 1.026 55%, 1.012 72%, 1);
+  --tap: 125ms;
+  --move: 245ms;
+  --unfold: 390ms;
+}
+.flying-file {
+  position: fixed;
+  z-index: 10000;
+  pointer-events: none;
+  width: 27px;
+  height: 33px;
+  border-radius: 5px;
+  background: currentColor;
+  opacity: 0;
+}
+.flying-file::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: 11px;
+  height: 6px;
+  border-block: 2px solid var(--bg-canvas);
+}
+@keyframes xa-arrive {
+  from { opacity: 0; translate: var(--enter-x, 0px) var(--enter-y, 9px); }
+}
+@keyframes xa-lift {
+  from { translate: 0 8px; scale: .965; opacity: 0; }
+}
+@keyframes xa-click {
+  0% { scale: .82; }
+  55% { scale: 1.08; }
+  100% { scale: 1; }
+}
+@keyframes xa-reveal { from { opacity: 0; } }
+@keyframes xa-ping {
+  from { scale: .7; opacity: .75; }
+  to { scale: 2.35; opacity: 0; }
+}
+@keyframes xa-wing {
+  from { translate: -15% 18%; opacity: 0; }
+  68% { opacity: 1; }
+  to { translate: 0; }
+}
+@keyframes xa-open {
+  from { scale: .87; opacity: 0; }
+}
+@keyframes xa-sheet {
+  from { translate: calc(-72% * var(--offset)) 26%; rotate: calc(-1 * var(--tilt)); scale: .81; opacity: 0; }
+  42% { opacity: 1; }
+}
+@keyframes xa-scan {
+  from { transform: translateX(-125%) skewX(-19deg); }
+  to { transform: translateX(145%) skewX(-19deg); }
+}
+@keyframes xa-route {
+  from { scale: 1 0; opacity: .42; }
+}
+@keyframes xa-sweep {
+  from { scale: 0 1; opacity: .45; }
+}
+@keyframes xa-theme {
+  from { clip-path: circle(0 at var(--reveal-at)); }
+  to { clip-path: circle(var(--reveal-radius) at var(--reveal-at)); }
+}
+@keyframes xa-drift {
+  from { translate: -1% -1%; scale: .95 .86; }
+  to { translate: 1% 2%; scale: 1.02 1.08; }
+}
+@keyframes xa-deal {
+  from { translate: var(--side) 4px; rotate: var(--lean); opacity: 0; scale: .97; }
+}
+@keyframes xa-flip {
+  from { transform: perspective(420px) rotateX(-72deg); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion])::view-transition-old(root),
+  :root:not([data-reduce-motion])::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+  }
+  :root:not([data-reduce-motion])::view-transition-new(root) {
+    animation: xa-theme 475ms cubic-bezier(.24,.72,.2,1) backwards;
+  }
+
+  /* A single moving selection, shared between compact and expanded sidebar. */
+  .workspace-nav { position: relative; isolation: isolate; }
+  .workspace-nav::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: -1;
+    height: calc((100% + 2px) / var(--slots) - 2px);
+    transform: translateY(calc(var(--slot) * (100% + 2px)));
+    transition: transform var(--move) var(--settle);
+    background: var(--nav-fill);
+    border-radius: 9px;
+    pointer-events: none;
+  }
+  .workspace-nav .nav-tab[aria-current] { background: transparent; }
+  .nav-tab[aria-current] svg, .thread-item[aria-current] svg:first-child,
+  .toggle-pill[aria-pressed=true] svg, .send-btn:enabled svg,
+  .plugin-status[data-active=true] svg, .plugin-card.active .plugin-icon,
+  .project-card[aria-current=true] .paper-folder {
+    animation: xa-click 295ms var(--glide) backwards;
+  }
+  .sidebar :is(.nav-tab,.new-chat-btn,.thread-item-main) svg,
+  .appearance-toggle svg, .arena-swap svg, .sidebar-toggle svg,
+  .map-trigger svg, .ov-nav-row svg, .plugin-card .plugin-icon,
+  .map-stop i, .model-expand > svg, .prompt-starters button svg,
+  .plugin-targets button svg, .replay-jump svg, .replay-play svg {
+    transition: translate var(--move) var(--glide), rotate var(--move) var(--settle), scale var(--move) var(--settle);
+  }
+  :root:not([data-reduce-motion]) {
+    & .new-chat-btn:enabled:hover svg { rotate: 90deg; }
+    & .nav-tab:not([aria-current]):hover svg, & .ov-nav-row:hover svg:first-child { translate: 2px 0; }
+    & .sidebar-toggle:hover svg { scale: 1.1 .96; }
+    & .appearance-toggle:hover svg { rotate: 32deg; }
+    & .map-trigger:hover svg, & .prompt-starters button:hover svg { rotate: -9deg; scale: 1.09; }
+    & .arena-swap:hover svg { rotate: 180deg; }
+    & .replay-jump:hover svg { translate: 2px -2px; }
+    & .plugin-card:hover .plugin-icon { rotate: -7deg; scale: 1.055; }
+    & .map-stop:hover i, & .replay-play:hover svg { scale: 1.16; }
+    & button:is(.nav-tab,.store-filter,.command-trigger,.replay-play,.store-card,.map-trigger,.arena-swap):active:not(:disabled) {
+      scale: .972;
+      transition: scale 90ms var(--glide);
+    }
+  }
+  .sidebar-history input, .code-alert, .project-unsaved, .store-error-banner,
+  .msg-actions, .rag-cite-preview, .plugin-result, .plugin-console, .file-hover span,
+  .plugin-files pre, .plugin-targets, .replay-content, .model-info-panel, .audit-log-list {
+    animation: xa-arrive 190ms var(--glide) backwards;
+  }
+  .main-stage .view-pane, .chat-topbar, .dialog-tab-stage,
+  .chat-column:only-child .welcome h2, .code-empty h2, .code-empty p,
+  .command-sheet, .map-details, .project-detail-col > .project-title-edit,
+  .model-card:nth-child(-n+6), .project-card:nth-child(-n+7), .store-card:nth-child(-n+8),
+  .telemetry-card, .prompt-starters button, .quick-foot, .plugin-preview-header {
+    animation: xa-arrive var(--move) var(--glide) backwards;
+  }
+  .map-details { --enter-x: 12px; --enter-y: 0px; }
+  .command-sheet, .chat-topbar { --enter-y: -6px; }
+  .dialog-tab-stage { --enter-x: 9px; --enter-y: 0px; }
+  .sidebar-history .thread-item:nth-child(-n+5) {
+    --enter-x: -7px;
+    --enter-y: 0px;
+    animation: xa-arrive var(--move) var(--glide) backwards;
+  }
+  /* Only the first few items on screen participate, even in large catalogs. */
+  :is(.prompt-starters button,.thread-item,.model-card,.store-card,.project-card,.file-fan button,.telemetry-card) {
+    &:nth-child(2) { --beat: 1; }
+    &:nth-child(3) { --beat: 2; }
+    &:nth-child(4) { --beat: 3; }
+    &:nth-child(5) { --beat: 4; }
+    &:nth-child(6) { --beat: 5; }
+    &:nth-child(7) { --beat: 6; }
+    &:nth-child(8) { --beat: 7; }
+  }
+  .sidebar-history .thread-item:nth-child(-n+5), .telemetry-card, .model-card:nth-child(-n+6),
+  .store-card:nth-child(-n+8), .project-card:nth-child(-n+7) {
+    animation-delay: calc(20ms + var(--beat, 0) * 27ms);
+  }
+  .prompt-starters button { animation-delay: calc(110ms + var(--beat, 0) * 33ms); }
+  .chat-column[data-empty=true] .composer-box, .code-agent-stage[data-empty=true] .composer-box {
+    animation: xa-lift 325ms var(--glide) 60ms backwards;
+    transform-origin: 50% 55%;
+  }
+  .signal-mark { animation: xa-open 525ms var(--glide) backwards; }
+  .signal-mark > .tavi-mark { animation: xa-wing 385ms var(--settle) 45ms backwards; }
+  .titlebar-brand .aperfold-mark { animation: xa-arrive 290ms var(--glide) backwards; }
+  .signal-mark[data-typing] canvas { animation: xa-drift 740ms ease-in-out infinite alternate; }
+  .signal-mark[data-typing] canvas + canvas { animation-direction: alternate-reverse; animation-duration: .9s; }
+  .chat-column .welcome h2 { animation: xa-arrive 330ms var(--glide) 85ms backwards; }
+  .msg-row.user:last-child .msg-user-bubble, .code-turn:last-child .code-user-bubble {
+    animation: xa-lift 265ms var(--glide) backwards;
+    transform-origin: 92% 100%;
+  }
+  :is(.msg-row.assistant, .code-turn):last-child .msg-assistant-avatar > :is(svg, img) { animation: xa-click 370ms var(--glide) backwards; }
+  .file-sheet {
+    isolation: isolate;
+    overflow: clip;
+    animation: xa-sheet 440ms var(--settle) calc(var(--beat,0) * 27ms) backwards;
+  }
+  .file-sheet::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    inset: 0;
+    background: linear-gradient(90deg,transparent 18%, #fff3, transparent 80%);
+    opacity: 0;
+  }
+  .file-fan button:is(:hover,:focus-visible) .file-sheet::after {
+    opacity: 1;
+    animation: xa-scan 520ms var(--glide) backwards;
+    transform: translateX(145%);
+  }
+  .file-fan button[aria-pressed=true] .file-sheet svg:last-child { animation: xa-click 315ms var(--glide) backwards; }
+  .replay-detail { transform-origin: 50% 100%; animation: xa-lift 225ms var(--glide) backwards; }
+  .replay-main nav button[aria-current] svg { animation: xa-click 280ms var(--glide) backwards; }
+  .replay-marks :is(i,b) { transition: transform 205ms var(--glide); }
+  .replay-track:has(input:active) .replay-marks :is(i,b) { transition: none; }
+  .replay-marks span[data-selected=true] { animation: xa-click 265ms var(--glide) backwards; }
+  .replay[data-playing=true] .replay-marks i::after,
+  .map-stop[aria-pressed=true] i::before {
+    content: "";
+    position: absolute;
+    border-radius: 50%;
+    pointer-events: none;
+    border: 1.5px solid var(--line, var(--accent));
+    opacity: 0;
+    animation: xa-ping .62s var(--glide) backwards;
+  }
+  .replay[data-playing=true] .replay-marks i::after {
+    inset: -6px -7px;
+    animation-iteration-count: infinite;
+    animation-duration: 1.45s;
+  }
+  .map-stop i { position: relative; }
+  .map-stop[aria-pressed=true] i::before { inset: -5px; }
+  .chat-map[open], .command-menu[open] {
+    animation: xa-lift 240ms var(--glide) backwards;
+  }
+  .chat-map::backdrop, .command-menu::backdrop { animation: xa-reveal var(--tap) ease-out backwards; }
+  .map-canvas g:nth-child(-n+12) {
+    transform-box: fill-box;
+    transform-origin: top left;
+    animation: xa-route var(--unfold) var(--glide) calc(var(--lane) * 42ms) backwards;
+  }
+  .map-canvas g:nth-child(-n+12) path:first-child:not(:only-child) {
+    transform-origin: left;
+    transform-box: fill-box;
+    animation: xa-sweep 290ms var(--glide) calc(var(--lane) * 32ms) backwards;
+  }
+  .map-stop:nth-child(-n+15) > i { animation: xa-click .32s var(--glide) calc(50ms + var(--lane)*42ms) backwards; }
+  .memory-rings { animation: xa-click .48s var(--glide) .06s backwards; }
+  .compare-col[data-side=a] { --side: -15px; --lean: -.4deg; }
+  .compare-col[data-side=b] { --side: 15px; --lean: .4deg; }
+  .compare-col { animation: xa-deal 330ms var(--glide) backwards; }
+  .compare-col[data-side=b] { animation-delay: 50ms; }
+  .compare-col[data-picked=true] .arena-letter, .arena-winner, .arena-metrics {
+    animation: xa-flip 350ms var(--settle) backwards;
+  }
+  .theme-grid .theme-card[aria-pressed=true] .theme-swatch-dot {
+    animation: xa-click 360ms var(--glide) backwards;
+  }
+  .settings-dialog .dialog-tabs [aria-selected=true] { position: relative; }
+  .settings-dialog .dialog-tabs [aria-selected=true]::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 -2px;
+    height: 2px;
+    background: var(--accent);
+    animation: xa-sweep var(--move) var(--glide) backwards;
+  }
+}
+:root[data-reduce-motion] .flying-file { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .flying-file { display: none; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+}

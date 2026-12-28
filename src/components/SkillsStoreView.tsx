@@ -1,4 +1,5 @@
 import {
+  ArrowRight,
   BarChart3,
   BookOpen,
   Bug,
@@ -16,7 +17,6 @@ import {
   RefreshCw,
   Search,
   Shield,
-  Sparkles,
   Store,
   Terminal,
   Trash2,
@@ -25,6 +25,9 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { UiStrings } from "../lib/i18n";
 import { renderMarkdownToRawHtml, safeSetHTML } from "../lib/sanitize";
+import { SelectMenu } from "./SelectMenu";
+import { PluginStoreView, StoreSections } from "./PluginStoreView";
+import type { DesktopPlugin, PluginTarget } from "../lib/plugins";
 import { selectFeaturedStoreSkill } from "../lib/storeCatalog";
 import type {
   AppLanguage,
@@ -33,14 +36,18 @@ import type {
   StoreCategory,
   StoreMarketplaceManifest,
   StoreSkillItem,
-  XaLLDesktopBridge,
+  TaviDesktopBridge,
 } from "../lib/types";
 
 interface SkillsStoreViewProps {
   t: UiStrings;
   language: AppLanguage;
-  bridge: XaLLDesktopBridge;
+  bridge: TaviDesktopBridge;
   installedSkills: SkillEntry[];
+  installedPlugins: DesktopPlugin[];
+  startWithPlugins: boolean;
+  onPluginsChanged: () => Promise<void>;
+  onUsePlugin: (label: string, target: PluginTarget) => void;
   workspaceDir: string;
   registryRepo: string;
   onSkillsChanged: () => Promise<void>;
@@ -94,11 +101,16 @@ export function SkillsStoreView({
   language,
   bridge,
   installedSkills,
+  installedPlugins,
+  startWithPlugins,
+  onPluginsChanged,
+  onUsePlugin,
   workspaceDir,
   registryRepo,
   onSkillsChanged,
 }: SkillsStoreViewProps) {
   const urlParams = useMemo(() => new URLSearchParams(window.location.search), []);
+  const [showPlugins, setShowPlugins] = useState(() => startWithPlugins || urlParams.get("storeTab") === "plugins");
   const [manifest, setManifest] = useState<StoreMarketplaceManifest | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -113,11 +125,34 @@ export function SkillsStoreView({
   const [previewItem, setPreviewItem] = useState<StoreSkillItem | null>(null);
   const [previewMarkdown, setPreviewMarkdown] = useState<string>("");
   const [previewLoading, setPreviewLoading] = useState(false);
+  const catalog = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef<HTMLButtonElement | null>(null);
+  const closePreview = useRef<HTMLButtonElement>(null);
+  const openPreview = (skill: StoreSkillItem, button: HTMLButtonElement | null) => {
+    returnFocus.current = button;
+    setPreviewItem(skill);
+  };
+  const dismiss = () => {
+    setPreviewItem(null);
+    requestAnimationFrame(() => {
+      returnFocus.current?.focus({ preventScroll: true });
+      returnFocus.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+  };
+  useEffect(() => {
+    catalog.current?.scrollTo({ top: 0 });
+    setPreviewItem(null);
+  }, [activeCategory, search]);
+  useEffect(() => {
+    if (!previewItem) return;
+    closePreview.current?.focus({ preventScroll: true });
+    returnFocus.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [previewItem]);
 
   const installedById = useMemo(() => {
-    const map = new Map<string, SkillEntry>();
+    const map = new Map<string, SkillEntry & { source: SkillInstallScope }>();
     for (const s of installedSkills) {
-      map.set(s.id, s);
+      if (s.source !== "plugin") map.set(s.id, { ...s, source: s.source });
     }
     return map;
   }, [installedSkills]);
@@ -144,8 +179,8 @@ export function SkillsStoreView({
   );
 
   useEffect(() => {
-    void loadCatalog(false);
-  }, [loadCatalog, registryRepo]);
+    if (!showPlugins) void loadCatalog(false);
+  }, [loadCatalog, registryRepo, showPlugins]);
 
   useEffect(() => {
     if (!previewItem) return;
@@ -184,6 +219,8 @@ export function SkillsStoreView({
       } else {
         await onSkillsChanged();
       }
+    } catch (reason) {
+      setActionError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setBusySkillIds((prev) => {
         const next = { ...prev };
@@ -194,6 +231,7 @@ export function SkillsStoreView({
   };
 
   const handleUninstall = async (skillId: string, installedSource?: "global" | "repo") => {
+    if (!window.confirm(t.storeConfirmRemoval(skillId))) return;
     setActionError(null);
     setBusySkillIds((prev) => ({ ...prev, [skillId]: true }));
     try {
@@ -208,6 +246,8 @@ export function SkillsStoreView({
       } else {
         await onSkillsChanged();
       }
+    } catch (reason) {
+      setActionError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setBusySkillIds((prev) => {
         const next = { ...prev };
@@ -275,7 +315,7 @@ export function SkillsStoreView({
       .filter((g) => g.items.length > 0);
   }, [activeCategory, search, categories, filteredSkills, featuredSkill]);
 
-  const renderInstallControls = (skill: StoreSkillItem, compact = false) => {
+  const renderInstallControls = (skill: StoreSkillItem) => {
     const installed = installedById.get(skill.id);
     const isBusy = Boolean(busySkillIds[skill.id]);
     const hasUpdate = Boolean(
@@ -317,14 +357,16 @@ export function SkillsStoreView({
     return (
       <button
         type="button"
-        className={hasUpdate ? "btn-secondary store-action-btn" : "btn-primary store-action-btn"}
+        className="btn-secondary store-action-btn"
+        title={t.storeInstalledIn(scope)}
+        aria-label={(hasUpdate ? t.storeUpdate : t.storeInstall) + " · " + skill.id + " · " + t.storeInstalledIn(scope)}
         onClick={(e) => {
           e.stopPropagation();
           void handleInstall(skill);
         }}
       >
         <Download size={13} />
-        {hasUpdate ? t.storeUpdate : compact ? t.storeInstall : t.storeInstall}
+        {hasUpdate ? t.storeUpdate : t.storeInstall}
       </button>
     );
   };
@@ -333,59 +375,51 @@ export function SkillsStoreView({
     const cat = categoryById.get(skill.category);
     const isSelected = previewItem?.id === skill.id;
     return (
-      <article
-        key={skill.id}
-        className={`store-card ${isSelected ? "active" : ""}`}
-        onClick={() => setPreviewItem(skill)}
-      >
-        <div className="store-card-top">
-          <div className="store-card-title-wrap">
+      <article key={skill.id} className={`store-card ${isSelected ? "active" : ""}`}>
+        <button type="button" className="store-open" aria-label={t.storePreview + " · " + skill.id}
+          aria-expanded={isSelected} onClick={(event) => openPreview(skill, event.currentTarget)}>
+          <span className="store-card-title-wrap">
             <span className="store-card-id">{skill.id}</span>
             <span className="store-card-ver">v{skill.version}</span>
-          </div>
-          {renderInstallControls(skill, true)}
-        </div>
-
-        <p className="store-card-desc">{skill.description}</p>
-
-        <div className="store-card-foot">
-          <span className="store-card-meta">
-            {cat ? (
-              <span className="store-cat-mini">
-                <CategoryIcon icon={cat.icon} size={11} />
-                {cat.name[language]}
-              </span>
-            ) : null}
-            <span className="store-file-meta">
-              {t.storeFilesCount(skill.files.length)} · {formatBytes(skill.totalBytes)}
-            </span>
+            <ArrowRight size={14} aria-hidden />
           </span>
+          <span className="store-card-desc">{skill.description}</span>
+        </button>
+        <div className="store-card-foot">
+          <span className="store-file-meta" title={cat?.name[language]}>
+            <FileText size={13} />{t.storeFilesCount(skill.files.length)} · {formatBytes(skill.totalBytes)}
+          </span>
+          {renderInstallControls(skill)}
         </div>
       </article>
     );
   };
 
-  return (
-    <section className="view-pane store-view" aria-label={t.storeTitle}>
-      {/* Store Top Header */}
-      <header className="store-topbar">
-        <div className="store-topbar-left">
-          <div className="store-title-row">
-            <Store size={17} color="var(--accent)" />
-            <h1 className="store-heading">{t.storeTitle}</h1>
-            {manifest ? (
-              <span className="chip store-repo-chip">
-                {t.storeSubtitle(manifest.skills.length, manifest.repo)}
-              </span>
-            ) : null}
-          </div>
-        </div>
+  if (showPlugins) {
+    return <PluginStoreView t={t} language={language} api={bridge.plugins} installed={installedPlugins}
+      onSwitch={setShowPlugins} onChanged={onPluginsChanged} onUse={onUsePlugin} />;
+  }
 
+  return (
+    <section className="view-pane store-view" aria-label={t.storeTitle}
+      onKeyDown={(event) => {
+        if (previewItem && event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing &&
+            !document.querySelector("dialog[open], :popover-open")) {
+          event.preventDefault();
+          dismiss();
+        }
+      }}>
+      <header className="view-header store-topbar">
+        <div>
+          <StoreSections t={t} plugins={false} onSwitch={(next) => { setPreviewItem(null); setShowPlugins(next); }} />
+          {manifest && <p>{t.storeSubtitle(manifest.skills.length, manifest.repo)}</p>}
+        </div>
         <div className="store-topbar-right">
-          <div className="store-scope-switch" role="group" aria-label="Install target">
+          <div className="store-scope-switch" role="group" aria-label={t.storeTarget}>
             <button
               type="button"
               className={`store-scope-btn ${scope === "global" ? "active" : ""}`}
+              aria-pressed={scope === "global"}
               onClick={() => setScope("global")}
               title="~/.agents/skills"
             >
@@ -395,6 +429,7 @@ export function SkillsStoreView({
             <button
               type="button"
               className={`store-scope-btn ${scope === "repo" ? "active" : ""}`}
+              aria-pressed={scope === "repo"}
               onClick={() => setScope("repo")}
               disabled={!workspaceDir}
               title={workspaceDir ? `${workspaceDir}/.agents/skills` : ""}
@@ -402,17 +437,6 @@ export function SkillsStoreView({
               <FolderGit2 size={12} />
               {t.storeScopeRepo}
             </button>
-          </div>
-
-          <div className="store-search-box">
-            <Search size={13} />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={t.storeSearchPlaceholder}
-              aria-label={t.storeSearchPlaceholder}
-            />
           </div>
 
           <button
@@ -428,44 +452,28 @@ export function SkillsStoreView({
         </div>
       </header>
 
-      {/* Thematic Categories Filter Bar */}
-      {categories.length > 0 ? (
-        <nav className="store-cats-bar scroller" aria-label="Skill categories">
-          <button
-            type="button"
-            className={`store-cat-pill ${activeCategory === "all" ? "active" : ""}`}
-            onClick={() => setActiveCategory("all")}
-          >
-            <span>{t.storeAllCategories}</span>
-            <span className="store-pill-count">{allSkills.length}</span>
-          </button>
-
-          <button
-            type="button"
-            className={`store-cat-pill ${activeCategory === "installed" ? "active" : ""}`}
-            onClick={() => setActiveCategory("installed")}
-          >
-            <Check size={12} />
-            <span>{t.storeInstalledFilter}</span>
-            <span className="store-pill-count">{installedStoreCount}</span>
-          </button>
-
-          {categories.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              className={`store-cat-pill ${activeCategory === cat.id ? "active" : ""}`}
-              onClick={() => setActiveCategory(cat.id)}
-              title={cat.description[language]}
-            >
-              <CategoryIcon icon={cat.icon} size={12} />
-              <span>{cat.name[language]}</span>
-              <span className="store-pill-count">{countByCategory.get(cat.id) || 0}</span>
-            </button>
-          ))}
+      {categories.length > 0 && (
+        <nav className="store-cats-bar" aria-label={t.storeTopics}>
+          <button type="button" className="store-filter" aria-pressed={activeCategory === "all"}
+            onClick={() => setActiveCategory("all")}>{t.storeAllCategories}<span>{allSkills.length}</span></button>
+          <button type="button" className="store-filter" aria-pressed={activeCategory === "installed"}
+            onClick={() => setActiveCategory("installed")}>{t.storeInstalledFilter}<span>{installedStoreCount}</span></button>
+          <SelectMenu
+            value={activeCategory === "installed" ? "all" : activeCategory}
+            className="store-category-menu" ariaLabel={t.storeTopics} placement="down"
+            options={[{ value: "all", label: t.storeTopics }, ...categories.map((category) => ({
+              value: category.id, label: category.name[language] + " · " + (countByCategory.get(category.id) || 0),
+              description: category.description[language],
+            }))]}
+            onChange={setActiveCategory}
+          />
+          <div className="store-search-box">
+            <Search size={15} />
+            <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
+              placeholder={t.storeSearchPlaceholder} aria-label={t.storeSearchPlaceholder} />
+          </div>
         </nav>
-      ) : null}
-
+      )}
       {actionError ? (
         <div className="store-error-banner">
           <span>{actionError}</span>
@@ -477,7 +485,7 @@ export function SkillsStoreView({
 
       {/* Main Split: Catalog + Optional Live SKILL.md Preview */}
       <div className="store-split">
-        <div className="store-catalog scroller">
+        <div ref={catalog} className="store-catalog scroller">
           {loading && !manifest ? (
             <div className="store-state-box">
               <Loader2 size={18} className="spin-icon" />
@@ -497,15 +505,12 @@ export function SkillsStoreView({
               {/* PINNED TOP SPOTLIGHT: Рекомендованный скилл (skill-router) */}
               {showFeaturedBanner && featuredSkill ? (
                 <section className="store-featured-section" aria-label={t.storeFeaturedBadge}>
-                  <div className="store-featured-eyebrow">
-                    <Sparkles size={13} />
-                    <span>{t.storeFeaturedBadge}</span>
-                  </div>
-                  <div
-                    className={`store-featured-card ${previewItem?.id === featuredSkill.id ? "active" : ""}`}
-                    onClick={() => setPreviewItem(featuredSkill)}
-                  >
+                  <div className={`store-featured-card ${previewItem?.id === featuredSkill.id ? "active" : ""}`}>
+                    <div className="store-glyph" aria-hidden>
+                      <i /><i /><i><Layers size={42} strokeWidth={1.6} /></i>
+                    </div>
                     <div className="store-featured-info">
+                      <div className="store-featured-eyebrow">{t.storeFeaturedBadge}</div>
                       <div className="store-featured-title-row">
                         <span className="store-featured-name">{featuredSkill.id}</span>
                         <span className="chip accent">v{featuredSkill.version}</span>
@@ -522,13 +527,13 @@ export function SkillsStoreView({
                     </div>
 
                     <div className="store-featured-actions">
-                      {renderInstallControls(featuredSkill, false)}
+                      {renderInstallControls(featuredSkill)}
                       <button
                         type="button"
                         className="btn-secondary store-action-btn"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setPreviewItem(featuredSkill);
+                          openPreview(featuredSkill, e.currentTarget);
                         }}
                       >
                         <FileText size={13} />
@@ -557,6 +562,7 @@ export function SkillsStoreView({
                         type="button"
                         className="btn-ghost"
                         style={{ fontSize: 12 }}
+                        aria-label={cat.name[language]}
                         onClick={() => setActiveCategory(cat.id)}
                       >
                         {countByCategory.get(cat.id) || items.length}
@@ -611,7 +617,8 @@ export function SkillsStoreView({
                 type="button"
                 className="btn-ghost"
                 style={{ padding: 5 }}
-                onClick={() => setPreviewItem(null)}
+                ref={closePreview}
+                onClick={dismiss}
                 aria-label={t.close}
               >
                 <X size={14} />
@@ -619,7 +626,7 @@ export function SkillsStoreView({
             </header>
 
             <div className="store-preview-actions">
-              {renderInstallControls(previewItem, false)}
+              {renderInstallControls(previewItem)}
               <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
                 {t.storeInstalledIn(installedById.get(previewItem.id)?.source || scope)}
               </span>
@@ -636,7 +643,7 @@ export function SkillsStoreView({
               </div>
             </div>
 
-            <div className="store-preview-scroll scroller">
+            <div className="store-preview-scroll scroller" key={previewItem.id} tabIndex={0}>
               {previewLoading ? (
                 <div className="store-state-box" style={{ padding: 24 }}>
                   <Loader2 size={16} className="spin-icon" />

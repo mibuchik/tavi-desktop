@@ -1,20 +1,20 @@
 import {
-  BookOpen,
-  FileText,
-  FolderKanban,
-  FolderPlus,
-  MessageSquarePlus,
-  Plus,
-  Search,
-  Trash2,
-  Upload,
-  X,
+  ArrowUpRight, BookOpen, Check, ChevronDown, FileText, FolderKanban, FolderPlus, MessageSquare,
+  MessageSquarePlus, PencilLine, Plus, Search, Trash2, Undo2, Upload, X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { UiStrings } from "../lib/i18n";
-import type { Project, RagCitation } from "../lib/types";
+import type { ChatThread, Project, RagCitation } from "../lib/types";
+import { displayName } from "../lib/workspace";
+
+type ProjectDraft = Pick<Project, "name" | "description" | "systemPrompt">;
 
 interface ProjectsViewProps {
+  selectedId?: string;
+  setSelectedId: (id: string) => void;
+  drafts: Map<string, ProjectDraft>;
+  threads: ChatThread[];
+  onOpenThread: (id: string) => void;
   t: UiStrings;
   projects: Project[];
   onCreateProject: (input: { name: string; description: string; systemPrompt: string }) => Promise<Project>;
@@ -30,305 +30,248 @@ interface ProjectsViewProps {
   onStartChatInProject: (projectId: string) => void;
 }
 
-export function ProjectsView({
-  t,
-  projects,
-  onCreateProject,
-  onUpdateProject,
-  onDeleteProject,
-  onPickFiles,
-  onPickFolder,
-  onSearchRag,
-  onRemoveFile,
-  onStartChatInProject,
-}: ProjectsViewProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(projects[0]?.id || null);
-  const selected = projects.find((p) => p.id === selectedId) || projects[0] || null;
+function ProjectEditor({ view, project }: { view: ProjectsViewProps; project: Project }) {
+  const { t, drafts, threads, onOpenThread, onUpdateProject, onStartChatInProject, onDeleteProject, onPickFiles,
+    onPickFolder, onRemoveFile, onSearchRag } = view;
+  const { id, files } = project;
+  const notes = t.projectUI;
+  const [draft, setDraft] = useState(() => drafts.get(id));
+  const { name, description, systemPrompt } = draft ?? project;
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [folderStatus, setFolderStatus] = useState("");
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<RagCitation[]>();
+  const [preview, setPreview] = useState<string>();
+  const [error, setError] = useState("");
+  const lastRequest = useRef(0);
+  const chats = threads.filter((chat) => chat.projectId === id).sort((a, b) => b.updatedAt - a.updatedAt);
+  const dirty = !!draft;
 
-  const [name, setName] = useState(selected?.name || "");
-  const [description, setDescription] = useState(selected?.description || "");
-  const [systemPrompt, setSystemPrompt] = useState(selected?.systemPrompt || "");
-  const [savedFlag, setSavedFlag] = useState(false);
-  const [folderStatus, setFolderStatus] = useState<string>("");
-  const [ragQuery, setRagQuery] = useState("");
-  const [ragResults, setRagResults] = useState<RagCitation[]>([]);
+  function update(patch?: Partial<ProjectDraft>) {
+    const next = { name, description, systemPrompt, ...patch };
+    const changed = patch && (next.name !== project.name || next.description !== project.description || next.systemPrompt !== project.systemPrompt);
+    if (changed) drafts.set(id, next);
+    else drafts.delete(id);
+    setDraft(changed ? next : undefined);
+    setSaved(false);
+  }
+
+  const report = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason));
+  async function save() {
+    if (!draft || !name.trim() || saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      await onUpdateProject(id, { ...draft, name: name.trim() });
+      if (drafts.get(id) === draft) {
+        drafts.delete(id);
+        setDraft(undefined);
+        setSaved(true);
+      }
+    } catch (error) {
+      report(error);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function invalidate() {
+    lastRequest.current++;
+    setResults(undefined);
+  }
+
+  async function search() {
+    if (!query.trim()) return;
+    const request = ++lastRequest.current;
+    setError("");
+    try {
+      const found = await onSearchRag(id, query.trim());
+      if (request === lastRequest.current) setResults(found);
+    } catch (error) {
+      if (request === lastRequest.current) report(error);
+    }
+  }
 
   useEffect(() => {
-    if (selected) {
-      setSelectedId(selected.id);
-      setName(selected.name);
-      setDescription(selected.description);
-      setSystemPrompt(selected.systemPrompt);
-      setFolderStatus("");
-      setRagQuery("");
-      setRagResults([]);
-    } else {
-      setName("");
-      setDescription("");
-      setSystemPrompt("");
-    }
-  }, [selected?.id]);
-
-  const handleCreate = async () => {
-    const created = await onCreateProject({
-      name: t.defaultNewProjectName,
-      description: t.defaultNewProjectDesc,
-      systemPrompt: t.defaultNewProjectPrompt,
-    });
-    setSelectedId(created.id);
-  };
-
-  const handleSave = async () => {
-    if (!selected) return;
-    await onUpdateProject(selected.id, { name, description, systemPrompt });
-    setSavedFlag(true);
-    setTimeout(() => setSavedFlag(false), 1400);
-  };
+    if (!saved) return;
+    const timer = setTimeout(() => setSaved(false), 1600);
+    return () => clearTimeout(timer);
+  }, [saved]);
 
   return (
-    <section className="view-pane" aria-label={t.projectsTitle}>
-      <header className="view-header">
-        <div>
-          <h1>{t.projectsTitle}</h1>
-          <p>{t.projectsSubtitle}</p>
-        </div>
-        <button type="button" className="btn-primary" onClick={() => void handleCreate()}>
-          <Plus size={15} />
-          {t.newProject}
+    <section className="project-detail-col scroller" aria-label={project.name}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || !(event.ctrlKey || event.metaKey) || event.code !== "KeyS") return;
+        event.preventDefault();
+        void save();
+      }}>
+      <div className="project-actions">
+        <button type="button" className="btn-primary" disabled={dirty}
+          title={dirty ? notes.dirtyHint : t.startChatInProject} onClick={() => onStartChatInProject(id)}>
+          <MessageSquarePlus size={15} />{t.startChatInProject}
         </button>
-      </header>
-
-      <div className="projects-layout">
-        <div className="projects-list-col scroller">
-          {projects.length === 0 ? (
-            <div style={{ padding: 12, color: "var(--text-muted)", fontSize: 13 }}>
-              {t.noProjectsYet}
-            </div>
-          ) : (
-            projects.map((proj) => (
-              <button
-                key={proj.id}
-                type="button"
-                className={`project-card ${selected?.id === proj.id ? "active" : ""}`}
-                onClick={() => setSelectedId(proj.id)}
-              >
-                <span style={{ display: "flex", alignItems: "center", gap: 7, fontWeight: 560 }}>
-                  <FolderKanban size={14} color="var(--accent)" />
-                  {proj.name}
-                </span>
-                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                  {proj.description || t.noDescription}
-                </span>
-                <span style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>
-                  {t.filesCount(proj.files.length)}
-                </span>
-              </button>
-            ))
-          )}
-        </div>
-
-        <div className="project-detail-col scroller">
-          {selected ? (
-            <>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() => onStartChatInProject(selected.id)}
-                >
-                  <MessageSquarePlus size={15} />
-                  {t.startChatInProject}
-                </button>
-                <div style={{ display: "flex", gap: 8 }}>
-                  <button type="button" className="btn-secondary" onClick={() => void handleSave()}>
-                    {savedFlag ? t.saved : t.saveChanges}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    style={{ color: "var(--danger)" }}
-                    onClick={() => void onDeleteProject(selected.id)}
-                    aria-label={t.deleteProject}
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </div>
-              </div>
-
-              <div className="field-group">
-                <label className="field-label" htmlFor="proj-name">
-                  {t.projectName}
-                </label>
-                <input
-                  id="proj-name"
-                  className="field-input"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </div>
-
-              <div className="field-group">
-                <label className="field-label" htmlFor="proj-desc">
-                  {t.projectDescription}
-                </label>
-                <input
-                  id="proj-desc"
-                  className="field-input"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                />
-              </div>
-
-              <div className="field-group">
-                <label className="field-label" htmlFor="proj-sys">
-                  {t.projectSystemPrompt}
-                </label>
-                <textarea
-                  id="proj-sys"
-                  className="field-textarea scroller"
-                  rows={6}
-                  value={systemPrompt}
-                  onChange={(e) => setSystemPrompt(e.target.value)}
-                />
-              </div>
-
-              <div className="field-group">
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <span className="field-label">{t.projectFilesHeading(selected.files.length)}</span>
-                    <button
-                      type="button"
-                      className={`chip ${selected.ragEnabled !== false ? "ok" : ""}`}
-                      style={{ cursor: "pointer" }}
-                      onClick={() =>
-                        void onUpdateProject(selected.id, { ragEnabled: selected.ragEnabled === false })
-                      }
-                    >
-                      <BookOpen size={11} />
-                      {selected.ragEnabled !== false ? t.ragEnabledBadge : t.ragDisabledBadge}
-                    </button>
-                  </div>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={async () => {
-                        const res = await onPickFolder(selected.id);
-                        if (res.addedCount > 0 || res.skippedCount > 0) {
-                          setFolderStatus(t.ragFolderImported(res.addedCount, res.skippedCount));
-                        }
-                      }}
-                    >
-                      <FolderPlus size={14} />
-                      {t.indexLocalFolder}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => void onPickFiles(selected.id)}
-                    >
-                      <Upload size={14} />
-                      {t.attachLocalFiles}
-                    </button>
-                  </div>
-                </div>
-
-                {selected.folderPath || folderStatus ? (
-                  <div style={{ fontSize: 12, color: "var(--text-muted)", display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    {selected.folderPath ? <code>{selected.folderPath}</code> : null}
-                    {folderStatus ? <span style={{ color: "var(--ok)" }}>{folderStatus}</span> : null}
-                  </div>
-                ) : null}
-
-                {selected.files.length > 0 ? (
-                  <div className="rag-search-box">
-                    <div style={{ display: "flex", gap: 8 }}>
-                      <input
-                        className="field-input"
-                        value={ragQuery}
-                        onChange={(e) => setRagQuery(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && ragQuery.trim()) {
-                            void onSearchRag(selected.id, ragQuery.trim()).then(setRagResults);
-                          }
-                        }}
-                        placeholder={t.ragTestPlaceholder}
-                      />
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        onClick={() => {
-                          if (ragQuery.trim()) {
-                            void onSearchRag(selected.id, ragQuery.trim()).then(setRagResults);
-                          }
-                        }}
-                      >
-                        <Search size={13} />
-                        {t.ragTestButton}
-                      </button>
-                    </div>
-                    {ragResults.length > 0 ? (
-                      <div className="rag-results-list scroller">
-                        {ragResults.map((c) => {
-                          const loc = c.page ? `${c.fileName} · p.${c.page}` : `${c.fileName}:L${c.startLine}-${c.endLine}`;
-                          return (
-                            <div key={c.id} className="rag-result-item">
-                              <div className="rag-result-head">
-                                <code>{loc}</code>
-                                <span style={{ color: "var(--text-muted)" }}>BM25 {c.score}</span>
-                              </div>
-                              <pre>{c.snippet.slice(0, 260)}</pre>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                {selected.files.length === 0 ? (
-                  <div
-                    style={{
-                      padding: 16,
-                      borderRadius: "var(--radius-md)",
-                      border: "1px dashed var(--border-strong)",
-                      color: "var(--text-muted)",
-                      fontSize: 12.5,
-                    }}
-                  >
-                    {t.noProjectFiles}
-                  </div>
-                ) : (
-                  <div className="file-chip-list">
-                    {selected.files.map((f) => (
-                      <div key={f.id} className="file-chip">
-                        <FileText size={13} color="var(--accent)" />
-                        <span>{f.name}</span>
-                        <span style={{ color: "var(--text-muted)" }}>
-                          {(f.size / 1024).toFixed(1)} KB
-                        </span>
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          style={{ padding: 2 }}
-                          onClick={() => void onRemoveFile(selected.id, f.id)}
-                          aria-label={t.removeItem(f.name)}
-                        >
-                          <X size={12} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </>
-          ) : (
-            <div style={{ color: "var(--text-muted)", fontSize: 13 }}>
-              {t.selectOrCreateProject}
-            </div>
-          )}
+        <div>
+          {dirty && <button type="button" className="btn-ghost" aria-label={notes.discard} title={notes.discard}
+            disabled={saving} onClick={() => update()}><Undo2 size={15} /></button>}
+          <button type="button" className="btn-secondary project-save" aria-keyshortcuts="Control+S Meta+S"
+            disabled={!dirty || !name.trim() || saving} onClick={() => void save()}>
+            {saved && <Check size={14} />}{saved ? t.saved : t.saveChanges}
+          </button>
+          <button type="button" className="btn-ghost project-delete" title={t.deleteProject} aria-label={t.deleteProject}
+            onClick={() => { if (window.confirm(notes.removeProject(project.name))) void onDeleteProject(id).catch(report); }}>
+            <Trash2 size={15} />
+          </button>
         </div>
       </div>
+      {error && <div className="code-alert" role="alert">{error}</div>}
+      {dirty && <small className="project-unsaved">{notes.dirtyHint}</small>}
+      <div className="project-title-edit">
+        <label>
+          <input type="text" id="proj-name" required value={name} aria-label={t.projectName}
+            placeholder={t.projectName} title={t.projectName} onChange={(e) => update({ name: e.target.value })} />
+          <PencilLine size={16} aria-hidden />
+        </label>
+        <textarea id="proj-desc" className="scroller" rows={2} value={description} aria-label={t.projectDescription}
+          placeholder={t.projectDescription} onChange={(e) => update({ description: e.target.value })} />
+      </div>
+      <div className="field-group project-instructions">
+        <label className="field-label" htmlFor="proj-sys"><BookOpen size={15} />{t.projectSystemPrompt}</label>
+        <textarea id="proj-sys" className="field-textarea scroller" rows={3}
+          value={systemPrompt} onChange={(e) => update({ systemPrompt: e.target.value })} />
+      </div>
+      <section className="project-knowledge">
+        <div className="project-file-actions">
+          <h2>{t.projectFilesHeading(files.length)}</h2>
+          <button type="button" className="btn-ghost rag-switch" aria-pressed={project.ragEnabled !== false}
+            onClick={() => void onUpdateProject(id, { ragEnabled: project.ragEnabled === false }).catch(report)}>
+            {project.ragEnabled !== false ? t.ragEnabledBadge : t.ragDisabledBadge}
+          </button>
+          <div>
+            <button type="button" className="btn-ghost" onClick={() => {
+              void onPickFolder(id).then((result) => {
+                invalidate();
+                if (result.addedCount || result.skippedCount) setFolderStatus(t.ragFolderImported(result.addedCount, result.skippedCount));
+              }).catch(report);
+            }}><FolderPlus size={14} />{t.indexLocalFolder}</button>
+            <button type="button" className="btn-secondary" onClick={() => void onPickFiles(id).then(invalidate).catch(report)}>
+              <Upload size={14} />{t.attachLocalFiles}
+            </button>
+          </div>
+        </div>
+        {project.folderPath && <code className="project-path">{project.folderPath}</code>}
+        {folderStatus && <small role="status">{folderStatus}</small>}
+        {files.length ? <>
+          <form className="project-search" role="search" onSubmit={(e) => { e.preventDefault(); void search(); }}>
+            <Search size={15} aria-hidden />
+            <input value={query} aria-label={notes.search} placeholder={notes.search}
+              onChange={(e) => { setQuery(e.target.value); invalidate(); }} />
+            {query && <button type="button" className="btn-ghost" aria-label={t.closeBtn}
+              onClick={() => { setQuery(""); invalidate(); }}><X size={15} /></button>}
+            <button type="submit" className="btn-ghost" disabled={!query.trim()}>{t.ragTestButton}</button>
+          </form>
+          {results && <div className="rag-results-list scroller" role="status">
+            {!results.length && <small>{notes.noMatches}</small>}
+            {results.map((result) => (
+              <div key={result.id} className="rag-result-item">
+                <div className="rag-result-head">
+                  <code>{result.fileName} · {result.page ? "p. " + result.page : "L" + result.startLine + "–" + result.endLine}</code>
+                  <span>BM25 {result.score}</span>
+                </div>
+                <pre>{result.snippet.slice(0, 260)}</pre>
+              </div>
+            ))}
+          </div>}
+          <div className="project-docs scroller">
+            {files.map((file) => {
+              const open = preview === file.id;
+              return (
+                <div key={file.id}>
+                  <div className="project-document">
+                    <button type="button" aria-expanded={open} title={file.path || file.name} onClick={() => setPreview(open ? undefined : file.id)}>
+                      <FileText size={15} /><span>{file.name}</span><small>{(file.size / 1024).toFixed(1)} KB</small>
+                      <ChevronDown size={14} />
+                    </button>
+                    <button type="button" className="btn-ghost" aria-label={t.removeItem(file.name)} title={t.removeItem(file.name)}
+                      onClick={() => {
+                        if (!window.confirm(notes.removeFile(file.name))) return;
+                        void onRemoveFile(id, file.id).then(invalidate).catch(report);
+                      }}><X size={14} /></button>
+                  </div>
+                  {open && <div className="project-preview">
+                    <pre tabIndex={0} className="scroller">{file.content.slice(0, 16_384)}</pre>
+                    {file.content.length > 16_384 && <small>{notes.truncated}</small>}
+                  </div>}
+                </div>
+              );
+            })}
+          </div>
+        </> : <p className="project-no-files">{t.noProjectFiles}</p>}
+      </section>
+      {chats.length > 0 && (
+        <section className="project-chats">
+          <h2>{t.recentChats}</h2>
+          {chats.slice(0, 6).map((chat) => (
+            <button key={chat.id} type="button" className="btn-ghost" onClick={() => onOpenThread(chat.id)}>
+              <MessageSquare size={14} /><span>{displayName(chat.title, t)}</span><ArrowUpRight size={15} />
+            </button>
+          ))}
+        </section>
+      )}
+    </section>
+  );
+}
+
+export function ProjectsView(props: ProjectsViewProps) {
+  const { t, selectedId, setSelectedId, projects, drafts, onCreateProject } = props;
+  const selected = projects.find((p) => p.id === selectedId) || projects[0];
+  const [error, setError] = useState("");
+  const [adding, setAdding] = useState(false);
+  const create = async () => {
+    setAdding(true);
+    setError("");
+    try {
+      const created = await onCreateProject({
+        name: t.defaultNewProjectName, description: t.defaultNewProjectDesc, systemPrompt: t.defaultNewProjectPrompt,
+      });
+      setSelectedId(created.id);
+      requestAnimationFrame(() => {
+        const field = document.querySelector<HTMLInputElement>("#proj-name");
+        field?.focus();
+        field?.select();
+      });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setAdding(false);
+    }
+  };
+  return (
+    <section className="view-pane projects" aria-label={t.projectsTitle}>
+      <header className="view-header">
+        <div><h1>{t.projectsTitle}</h1><p>{t.projectsSubtitle}</p></div>
+        <button type="button" className="btn-primary" disabled={adding} onClick={() => void create()}>
+          <Plus size={15} />{t.newProject}
+        </button>
+      </header>
+      {error && <div className="code-alert" role="alert">{error}</div>}
+      {selected ? (
+        <div className="projects-layout">
+          <nav className="projects-list-col scroller" aria-label={t.projectsTitle}>
+            {projects.map((project) => (
+              <button key={project.id} type="button" className="project-card" aria-current={selected.id === project.id}
+                onClick={() => setSelectedId(project.id)}>
+                <span className="paper-folder" aria-hidden><span /><i /><i /></span>
+                <span className="project-folder-name">{project.name}</span>
+                <small>{drafts.has(project.id) && selected.id !== project.id ? t.projectUI.unsaved : t.filesCount(project.files.length)}</small>
+              </button>
+            ))}
+          </nav>
+          <ProjectEditor key={selected.id} project={selected} view={props} />
+        </div>
+      ) : (
+        <div className="project-blank"><FolderKanban size={38} /><p>{t.noProjectsYet}</p></div>
+      )}
     </section>
   );
 }

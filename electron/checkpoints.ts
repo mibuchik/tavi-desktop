@@ -65,7 +65,7 @@ function atomicWriteBuffer(rootDir: string, relPath: string, content: Buffer): v
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   containedPath(rootDir, destination, { type: "file", allowMissing: true });
   const existingStat = lstatIfPresent(destination);
-  const temp = path.join(path.dirname(destination), `.xall-ckpt-${randomUUID()}`);
+  const temp = path.join(path.dirname(destination), `.tavi-ckpt-${randomUUID()}`);
   try {
     fs.writeFileSync(temp, content, { flag: "wx", mode: existingStat?.mode });
     fs.renameSync(temp, destination);

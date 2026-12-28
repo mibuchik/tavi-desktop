@@ -1,8 +1,10 @@
+import { paletteFor } from "../src/lib/themePalette";
+import { validatedChatModel } from "../src/lib/modelSelection";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, protocol, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import {
   maskApiKey,
   parseExternalChatModelValue,
@@ -29,7 +31,7 @@ import type {
   StoreSkillItem,
 } from "../src/lib/types";
 import { normalizeEndpoint, normalizeProviderEndpoint, providerOrigin, sameProviderOrigin } from "./endpoints";
-import { XaLLApiClient } from "./apiClient";
+import { TaviApiClient } from "./apiClient";
 import { AutomationScheduler } from "./automations";
 import { CheckpointManager } from "./checkpoints";
 import {
@@ -55,12 +57,15 @@ import {
 } from "./permissionPolicy";
 import {
   ProviderSecretsStore,
-  syncExternalProvidersToXallConfig,
-  syncLocalGatewayToXallConfig,
+  syncExternalProvidersToCliConfig,
+  syncLocalGatewayToCliConfig,
 } from "./providerSecrets";
 import { importProjectFolder, readProjectDocumentFile, searchProjectKnowledge } from "./ragIndex";
 import { SkillStoreClient } from "./skillStore";
-import { DesktopStore } from "./store";
+import { defaultDataDir, DesktopStore } from "./store";
+import { PluginStore } from "./pluginStore";
+import { pluginApproval } from "./pluginApprovals";
+import type { PluginChange, PluginServerChange, PluginVendor } from "../src/lib/plugins";
 import {
   generateInitialAgentsMd,
   readWorkspaceInstructions,
@@ -68,8 +73,18 @@ import {
 } from "./workspaceMemory";
 import { canonicalWorkspace } from "./workspacePolicy";
 import { allowFrameNavigation, assertWindowSender } from "./windowSecurity";
+import { electronProfilePath } from "./profilePaths";
 
-const ARTIFACT_SCHEME = "xall-artifact";
+// Select the existing Chromium profile before acquiring the single-instance lock.
+const userData = app.getPath("userData");
+const profilePath = electronProfilePath(userData);
+if (profilePath !== userData) {
+  app.setPath("userData", profilePath);
+  app.setPath("sessionData", profilePath);
+}
+app.setName("Tavi Desktop");
+
+const ARTIFACT_SCHEME = "tavi-artifact";
 protocol.registerSchemesAsPrivileged([{ scheme: ARTIFACT_SCHEME, privileges: { standard: true, secure: true } }]);
 const artifactPreviews = new Map<string, string>();
 
@@ -86,7 +101,7 @@ const startedQuick = process.argv.includes("--quick");
 const store = new DesktopStore();
 const providerSecrets = new ProviderSecretsStore();
 const networkAudit = new NetworkAuditLog();
-const apiClient = new XaLLApiClient(providerSecrets, networkAudit);
+const apiClient = new TaviApiClient(providerSecrets, networkAudit);
 const modelManager = new ModelDownloadManager({ audit: networkAudit });
 const mcpHost = new McpHost();
 const codeRunner = new CodeAgentRunner();
@@ -94,6 +109,10 @@ const shellRunner = new ShellTaskRunner();
 const snapshotTracker = new WorkspaceSnapshotTracker();
 const checkpointManager = new CheckpointManager();
 const skillStore = new SkillStoreClient();
+const plugins = new PluginStore(path.join(defaultDataDir(), "plugins"), async (request) => {
+  const { action, detail, buttons } = pluginApproval(request, store.getSettings().language);
+  await requireApproval(action, detail, buttons);
+}, networkAudit);
 const activeCompareStreams = new Map<string, { streamIdA: string; streamIdB: string; aborted: boolean }>();
 
 let mainWindow: BrowserWindow | null = null;
@@ -119,10 +138,10 @@ function appRoot(): string {
 
 function brandIconPath(size: 64 | 192 | 512 = 512): string {
   if (process.platform === "win32") {
-    const ico = path.join(appRoot(), "assets", "brand", "xall-icon.ico");
+    const ico = path.join(appRoot(), "assets", "brand", "tavi-icon.ico");
     if (fs.existsSync(ico)) return ico;
   }
-  return path.join(appRoot(), "assets", "brand", "png", `xall-icon-${size}.png`);
+  return path.join(appRoot(), "assets", "brand", "png", `tavi-icon-${size}.png`);
 }
 
 function rendererUrl(query?: string): string {
@@ -175,12 +194,12 @@ function handleQuick<Args extends unknown[], Result>(
   });
 }
 
-async function requireApproval(action: string, detail: string): Promise<void> {
+async function requireApproval(action: string, detail: string, buttons = ["Cancel", "Allow"]): Promise<void> {
   const owner = mainWindow;
   if (!owner || owner.isDestroyed()) throw new Error("Main window is unavailable");
   const { response } = await dialog.showMessageBox(owner, {
-    type: "warning", title: "XaLL Desktop", message: action, detail,
-    buttons: ["Cancel", "Allow"], defaultId: 0, cancelId: 0, noLink: true,
+    type: "warning", title: "Tavi Desktop", message: action, detail,
+    buttons, defaultId: 0, cancelId: 0, noLink: true,
   });
   if (response !== 1 || isQuitting || owner.isDestroyed() || owner !== mainWindow ||
       owner.webContents.mainFrame.url !== rendererUrl()) throw new Error("Approval declined");
@@ -238,8 +257,8 @@ function createMainWindow(): BrowserWindow {
     height: 900,
     minWidth: 960,
     minHeight: 620,
-    title: "XaLL Desktop",
-    backgroundColor: "#1c1b19",
+    title: "Tavi Desktop",
+    backgroundColor: paletteFor(store.getSettings().theme, !nativeTheme.shouldUseDarkColors).canvas,
     frame: false,
     show: false,
     icon: fs.existsSync(iconFile) ? iconFile : undefined,
@@ -263,6 +282,7 @@ function createMainWindow(): BrowserWindow {
   });
   win.on("closed", () => {
     mainWindow = null;
+    plugins.close();
     approvedCodeRoots.clear();
     approvedHomeFullAutoRoots.clear();
     artifactPreviews.clear();
@@ -294,8 +314,8 @@ function createQuickWindow(): BrowserWindow {
     alwaysOnTop: true,
     skipTaskbar: true,
     show: false,
-    backgroundColor: "#242320",
-    title: "XaLL Quick Entry",
+    backgroundColor: paletteFor(store.getSettings().theme, !nativeTheme.shouldUseDarkColors).surface,
+    title: "Tavi Quick Entry",
     icon: fs.existsSync(iconFile) ? iconFile : undefined,
     webPreferences: {
       preload: path.join(__dirname, "preloadQuick.cjs"),
@@ -333,9 +353,9 @@ function setupTray(): void {
   try {
     const img = nativeImage.createFromPath(iconFile).resize({ width: 22, height: 22 });
     tray = new Tray(img);
-    tray.setToolTip("XaLL Desktop");
+    tray.setToolTip("Tavi Desktop");
     const menu = Menu.buildFromTemplate([
-      { label: "Open XaLL Desktop", click: () => createMainWindow() },
+      { label: "Open Tavi Desktop", click: () => createMainWindow() },
       { label: "Quick Entry", click: () => createQuickWindow() },
       { type: "separator" },
       {
@@ -380,6 +400,7 @@ function registerIpcHandlers(): void {
     const current = store.getSettings();
     const safe: Partial<AppSettings> = {};
     if (patch.theme && ["warm-charcoal", "linear-graphite", "warm-paper", "system"].includes(patch.theme)) safe.theme = patch.theme;
+    if (typeof patch.reduceMotion === "boolean") safe.reduceMotion = patch.reduceMotion;
     if (patch.language === "ru" || patch.language === "en") safe.language = patch.language;
     if (typeof patch.defaultModel === "string" && patch.defaultModel.length <= 512) safe.defaultModel = patch.defaultModel;
     if (patch.defaultEffort && EFFORTS.includes(patch.defaultEffort)) safe.defaultEffort = patch.defaultEffort;
@@ -454,9 +475,9 @@ function registerIpcHandlers(): void {
 
     const next = store.upsertExternalProvider(record);
     try {
-      syncExternalProvidersToXallConfig(next);
+      syncExternalProvidersToCliConfig(next);
     } catch {
-      // Non-fatal if xall CLI config is absent
+      // Non-fatal if Tavi Code config is absent
     }
     return next;
   });
@@ -465,9 +486,9 @@ function registerIpcHandlers(): void {
     providerSecrets.deleteKey(providerId);
     const next = store.deleteExternalProvider(providerId);
     try {
-      syncExternalProvidersToXallConfig(next);
+      syncExternalProvidersToCliConfig(next);
     } catch {
-      // Non-fatal if xall CLI config is absent
+      // Non-fatal if Tavi Code config is absent
     }
     return next;
   });
@@ -604,7 +625,7 @@ function registerIpcHandlers(): void {
             streamId,
             threadId: compareId,
             settings,
-            model,
+            model: validatedChatModel(model),
             effort: params.effort,
             megaThink: params.megaThink,
             history,
@@ -702,11 +723,11 @@ function registerIpcHandlers(): void {
 
   handleMain("models:delete", async (event, modelId: string) => {
     const modelsDir = store.getSettings().modelsDir || defaultModelsDir();
-    const item = modelManager.getCatalog().find((m) => m.id === modelId);
-    if (!item) return false;
-    await requireApproval("Delete downloaded local GGUF model?", `${item.name} (${item.filename})\nFolder: ${modelsDir}`);
+    const item = modelManager.listStatuses(modelsDir).find((m) => m.id === modelId);
+    if (!item?.localPath) return false;
+    await requireApproval("Delete downloaded local GGUF model?", `${item.name}\n${item.localPath}`);
     assertMainSender(event);
-    return modelManager.deleteModel(modelId, modelsDir);
+    return modelManager.deleteModel(modelId, modelsDir, item.localPath);
   });
 
   handleMain("code-session:create", (_ev, opts?: Parameters<DesktopStore["createCodeSession"]>[0]) =>
@@ -840,13 +861,14 @@ function registerIpcHandlers(): void {
         throw new Error(`Thread '${params.threadId}' not found`);
       }
 
-      const model = params.model || thread.model;
+      const model = validatedChatModel(params.model || thread.model);
       const effort = params.effort || thread.effort;
       const megaThink = params.megaThink ?? thread.megaThink;
       const provider = savedProviderForModel(model);
       if (provider) {
         try { await approveLegacyProvider(provider); } catch { /* An unbound key remains unavailable. */ }
       }
+      const requestText = await plugins.prompts.expand(params.content, "chat", model);
       assertMainSender(event);
       store.updateThread(thread.id, { model, effort, megaThink });
 
@@ -860,6 +882,10 @@ function registerIpcHandlers(): void {
       store.appendMessage(thread.id, userMessage);
 
       const historySnapshot = [...(store.getThread(thread.id)?.messages || [])];
+      // Keep the visible slash command in history. Only this approved request gets the template.
+      if (requestText !== userMessage.content) {
+        historySnapshot[historySnapshot.length - 1] = { ...userMessage, content: requestText };
+      }
       const assistantMessage: ChatMessage = {
         id: `msg_${crypto.randomBytes(6).toString("hex")}`,
         role: "assistant",
@@ -930,8 +956,8 @@ function registerIpcHandlers(): void {
   });
 
   handleQuick("quick:appearance", () => {
-    const { theme, language, defaultModel, defaultEffort } = store.getSettings();
-    return { theme, language, defaultModel, defaultEffort };
+    const { theme, language, reduceMotion, defaultModel, defaultEffort } = store.getSettings();
+    return { theme, language, reduceMotion, defaultModel, defaultEffort };
   });
   handleQuick(
     "quick:promote",
@@ -988,13 +1014,14 @@ function registerIpcHandlers(): void {
     return res.filePath;
   });
 
+  const withPlugins = (manual: ReturnType<McpHost["listStatus"]>) => [...manual, ...plugins.mcp.statuses()];
   handleMain("mcp:list", () => ({
     configPath: mcpHost.configPath,
-    servers: mcpHost.listStatus(),
+    servers: withPlugins(mcpHost.listStatus()),
   }));
-  handleMain("mcp:save", (_ev, name: string, cfg: McpServerConfig) => mcpHost.upsertServer(name, cfg, approveMcpLaunch));
-  handleMain("mcp:remove", (_ev, name: string) => mcpHost.removeServer(name));
-  handleMain("mcp:reload", () => mcpHost.reloadAll(approveMcpLaunch));
+  handleMain("mcp:save", (_ev, name: string, cfg: McpServerConfig) => mcpHost.upsertServer(name, cfg, approveMcpLaunch).then(withPlugins));
+  handleMain("mcp:remove", (_ev, name: string) => mcpHost.removeServer(name).then(withPlugins));
+  handleMain("mcp:reload", () => mcpHost.reloadAll(approveMcpLaunch).then(withPlugins));
 
   handleMain("code:pick-dir", async (event) => {
     const owner = mainWindow ?? undefined;
@@ -1108,7 +1135,7 @@ function registerIpcHandlers(): void {
         [
           `Name: ${input.name || "Local Automation"}`,
           `Workspace: ${dir}`,
-          `Type: ${input.kind === "shell" ? "Shell command" : "XaLL Code Agent"}`,
+          `Type: ${input.kind === "shell" ? "Shell command" : "Tavi Code Agent"}`,
           `Interval: every ${Math.max(1, Math.round(input.intervalMinutes || 60))} min`,
           `Permission mode: ${normalizePermissionMode(input.permissionMode)}`,
           "",
@@ -1173,6 +1200,15 @@ function registerIpcHandlers(): void {
           (params.files != null && (!Array.isArray(params.files) || params.files.length > 128 || params.files.some((file) => typeof file !== "string" || file.length > 4096)))) {
         throw new Error("Invalid Code agent request");
       }
+      // A declined or unavailable plugin must not grant workspace access,
+      // create a checkpoint or evict an earlier snapshot from the history.
+      const approvedPrompt = await plugins.prompts.review(params.prompt, "code", params.modelSpec, dir);
+      const checkRequest = () => {
+        assertMainSender(event);
+        store.requireActiveWorkspace(dir);
+        return approvedPrompt();
+      };
+      checkRequest();
       const isGitRepo = fs.existsSync(path.join(dir, ".git"));
       const plan = resolvePermissionPlan({
         mode: params.permissionMode,
@@ -1186,8 +1222,7 @@ function registerIpcHandlers(): void {
           "Allow Full-Auto mode in your Home directory (~)?",
           formatHomeFullAutoApprovalDetail(dir),
         );
-        assertMainSender(event);
-        store.requireActiveWorkspace(dir);
+        checkRequest();
         approvedHomeFullAutoRoots.add(dir);
         approvedCodeRoots.add(dir);
       } else if (!approvedCodeRoots.has(dir)) {
@@ -1195,14 +1230,12 @@ function registerIpcHandlers(): void {
           "Allow the Code agent to run in this workspace?",
           `${dir}\nMode: ${plan.mode}\nThe local CLI can run commands with your user permissions. This approval lasts until you close the main window.`,
         );
-        assertMainSender(event);
-        store.requireActiveWorkspace(dir);
+        checkRequest();
         approvedCodeRoots.add(dir);
       }
       const provider = savedProviderForModel(params.modelSpec);
       if (provider) await approveLegacyProvider(provider);
-      assertMainSender(event);
-      store.requireActiveWorkspace(dir);
+      checkRequest();
       if (params.files?.length) snapshotTracker.trackFiles(dir, params.files);
       else snapshotTracker.ensureBaseline(dir);
 
@@ -1217,6 +1250,7 @@ function registerIpcHandlers(): void {
         checkpointId = ckpt?.id;
       }
 
+      const prompt = checkRequest();
       const instructions = readWorkspaceInstructions(dir);
       const worktreeRepoPrefix =
         plan.effectiveWorktree && instructions.repoExists && instructions.repoContent.trim()
@@ -1226,17 +1260,18 @@ function registerIpcHandlers(): void {
       const extProviders = store.listExternalProviders();
       const extraEnv = providerSecrets.buildCodeEnvOverrides(extProviders, params.modelSpec);
       if (provider) {
-        syncExternalProvidersToXallConfig(extProviders);
+        syncExternalProvidersToCliConfig(extProviders);
       } else {
         const gw = store.getGatewaySettings();
         try {
-          syncLocalGatewayToXallConfig(gw.apiUrl, gw.keyPath);
+          syncLocalGatewayToCliConfig(gw.apiUrl, gw.keyPath);
         } catch {
           // Non-fatal if CLI config does not exist yet
         }
       }
       codeRunner.startRun({
         ...params,
+        prompt,
         runId,
         dir,
         worktree: plan.effectiveWorktree,
@@ -1310,7 +1345,7 @@ function registerIpcHandlers(): void {
     async (event, params: { dir: string; prompt: string; model?: string }) => {
       const dir = store.requireActiveWorkspace(params.dir);
       const settings = store.getGatewaySettings();
-      const model = params.model || settings.defaultModel;
+      const model = validatedChatModel(params.model || settings.defaultModel);
       const id = `sq_${crypto.randomBytes(6).toString("hex")}`;
       const title = params.prompt.trim().replace(/\s+/g, " ").slice(0, 56) || "Side question";
       try {
@@ -1351,13 +1386,33 @@ function registerIpcHandlers(): void {
     },
   );
 
+  handleMain("plugins:browse", (_ev, vendor: PluginVendor, refresh?: boolean) => plugins.browse(vendor, refresh));
+  handleMain("plugins:installed", () => plugins.installed());
+  handleMain("plugins:preview", (_ev, id: string, from: "catalog" | "installed") => plugins.preview(id, from));
+  handleMain("plugins:pick-folder", (event) => plugins.pickFolder(async () => {
+    const owner = mainWindow;
+    if (!owner || owner.isDestroyed()) return;
+    const selection = await dialog.showOpenDialog(owner, {
+      properties: ["openDirectory", "dontAddToRecent"],
+      title: store.getSettings().language === "ru" ? "Выберите папку плагина OpenAI или Claude" : "Choose an OpenAI or Claude plugin folder",
+    });
+    assertMainSender(event);
+    return selection.canceled ? undefined : selection.filePaths[0];
+  }));
+  handleMain("plugins:install", (_ev, receipt: string) => plugins.install(receipt));
+  handleMain("plugins:change", (_ev, id: string, digest: string, action: PluginChange) => plugins.change(id, digest, action));
+  handleMain("plugins:server", (_ev, id: string, digest: string, name: string, action: PluginServerChange) =>
+    plugins.server(id, digest, name, action));
+  handleMain("plugins:call", (_ev, id: string, digest: string, name: string, tool: string, input: string) =>
+    plugins.call(id, digest, name, tool, input));
+
   handleMain("skills:list", (_ev, workspaceDir?: string) => {
     const dir = optionalActiveWorkspace(workspaceDir);
-    return listInstalledSkills(dir);
+    return [...listInstalledSkills(dir), ...plugins.prompts.skills()];
   });
   handleMain("skills:read", (_ev, skillId: string, workspaceDir?: string) => {
     const dir = optionalActiveWorkspace(workspaceDir);
-    return readSkillContent(skillId, dir);
+    return plugins.prompts.readSkill(skillId) ?? readSkillContent(skillId, dir);
   });
 
   handleMain("store:fetch", async (_ev, opts?: { force?: boolean }) => {
@@ -1477,6 +1532,7 @@ if (!gotLock && !isSmokeTest) {
     automationScheduler.shutdown();
     modelManager.shutdown();
     mcpHost.shutdown();
+    plugins.close();
     codeRunner.shutdown();
     shellRunner.shutdown();
   });

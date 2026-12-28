@@ -69,6 +69,6 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           gh release create "$TAG" release-bundle/* \
-            --title "XaLL Desktop $TAG (Linux & Windows)" \
-            --notes "Native Linux (AppImage, .deb) and Windows (NSIS Setup.exe, portable .zip) installers for XaLL Desktop under GNU AGPL-3.0-or-later. All binaries are verified by \`SHA256SUMS.txt\`." \
+            --title "Tavi Desktop $TAG (Linux & Windows)" \
+            --notes "Native Linux (AppImage, .deb) and Windows (NSIS Setup.exe, portable .zip) installers for Tavi Desktop under GNU AGPL-3.0-or-later. All binaries are verified by \`SHA256SUMS.txt\`." \
             --latest || gh release upload "$TAG" release-bundle/* --clobber

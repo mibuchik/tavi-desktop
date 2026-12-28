@@ -1,21 +1,17 @@
-import { Minus, Square, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { revealAppearance } from "./lib/motion";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArtifactPane } from "./components/ArtifactPane";
 import { ChatView } from "./components/ChatView";
-import { CodeWorkspace } from "./components/CodeWorkspace";
-import { CompareView } from "./components/CompareView";
 import { Composer, EFFORT_KEYS } from "./components/Composer";
-import { ModelsView } from "./components/ModelsView";
-import { ProjectsView } from "./components/ProjectsView";
 import { QuickEntry } from "./components/QuickEntry";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
-import { SkillsStoreView } from "./components/SkillsStoreView";
-import { XaLLMark } from "./components/XaLLMark";
+import { WorkspaceBar } from "./components/WorkspaceBar";
 import { extractThreadArtifacts } from "./lib/artifacts";
 import { computeThreadContextUsage, formatCompactTokens } from "./lib/contextBudget";
-import { createBrowserDemoBridge } from "./lib/demoBridge";
 import { getStrings } from "./lib/i18n";
+import { localModelLabel, selectBuiltin } from "./lib/modelSelection";
+import type { DesktopPlugin } from "./lib/plugins";
 import {
   buildSlashHelpMarkdown,
   buildWorkflowPrompt,
@@ -39,20 +35,38 @@ import type {
   NetworkAuditSnapshot,
   Project,
   SkillEntry,
-  XaLLDesktopBridge,
+  TaviDesktopBridge,
 } from "./lib/types";
 
-export function App() {
-  const bridge = useMemo<XaLLDesktopBridge>(() => window.xallDesktop ?? createBrowserDemoBridge(), []);
+const CodeWorkspace = lazy(() => import("./components/CodeWorkspace").then((m) => ({ default: m.CodeWorkspace })));
+const CompareView = lazy(() => import("./components/CompareView").then((m) => ({ default: m.CompareView })));
+const ModelsView = lazy(() => import("./components/ModelsView").then((m) => ({ default: m.ModelsView })));
+const ProjectsView = lazy(() => import("./components/ProjectsView").then((m) => ({ default: m.ProjectsView })));
+const SkillsStoreView = lazy(() => import("./components/SkillsStoreView").then((m) => ({ default: m.SkillsStoreView })));
 
+export function App({ bridge }: { bridge: TaviDesktopBridge }) {
   const [ready, setReady] = useState(false);
   const [workspaceError, setWorkspaceError] = useState("");
   const [isQuickMode, setIsQuickMode] = useState(false);
   const [activeTab, setActiveTab] = useState<NavTab>("chat");
+  const [startWithPlugins, setStartWithPlugins] = useState(false);
+  const openStore = (showPlugins = false) => {
+    setStartWithPlugins(showPlugins);
+    setActiveTab("store");
+  };
+  useEffect(() => {
+    if (activeTab !== "store") setStartWithPlugins(false);
+  }, [activeTab]);
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [codeSessions, setCodeSessions] = useState<CodeSession[]>([]);
   const [activeCodeSessionId, setActiveCodeSessionId] = useState<string | null>(null);
+  // Drafts live only for this window. In particular, never persist dropped files.
+  const [chatDrafts] = useState(() => new Map<string, { text: string; attachments: Attachment[] }>());
+  const [codeDrafts] = useState(() => new Map<string, { prompt: string; dir: string; files: string[] }>());
+  const [readingPositions] = useState(() => new Map<string, number>());
+  const [projectDrafts] = useState(() => new Map<string, Pick<Project, "name" | "description" | "systemPrompt">>());
+  const [selectedProject, setSelectedProject] = useState<string>();
   const [projects, setProjects] = useState<Project[]>([]);
   const [settings, setSettings] = useState<AppSettings>({
     apiUrl: "http://127.0.0.1:8787",
@@ -72,13 +86,35 @@ export function App() {
   const [modelsDir, setModelsDir] = useState("");
   const [officialModels, setOfficialModels] = useState<ModelItemStatus[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [compactNav, setCompactNav] = useState(() => {
+    try { return (localStorage.getItem("tavi.compactNav") ?? localStorage.getItem("xall.compactNav")) === "1"; }
+    catch { return false; }
+  });
+  const [narrow, setNarrow] = useState(() => matchMedia("(max-width: 1110px)").matches);
+  const [narrowOverride, setNarrowOverride] = useState<boolean>();
+  useEffect(() => {
+    const query = matchMedia("(max-width: 1110px)");
+    const update = () => { setNarrow(query.matches); setNarrowOverride(undefined); };
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  useEffect(() => {
+    try { localStorage.setItem("tavi.compactNav", compactNav ? "1" : "0"); }
+    catch { /* Sandboxed previews can disable storage. */ }
+  }, [compactNav]);
+  // Keep the two streams subscribed and the vote intact across tab switches.
+  const [visitedArena, setVisitedArena] = useState(false);
+  useEffect(() => {
+    if (activeTab === "compare") setVisitedArena(true);
+  }, [activeTab]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<"appearance" | "api" | "mcp" | "quick">("appearance");
   const [demoOpenDropdown, setDemoOpenDropdown] = useState<string | null>(null);
   const [demoSlashOpen, setDemoSlashOpen] = useState(false);
-  const [mcpConfigPath, setMcpConfigPath] = useState("~/.config/xall-desktop/mcp.json");
+  const [mcpConfigPath, setMcpConfigPath] = useState("~/.config/tavi-desktop/mcp.json");
   const [mcpServers, setMcpServers] = useState<McpServerStatus[]>([]);
   const [skills, setSkills] = useState<SkillEntry[]>([]);
+  const [plugins, setPlugins] = useState<DesktopPlugin[]>([]);
 
   const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
   const [isCompacting, setIsCompacting] = useState(false);
@@ -182,6 +218,7 @@ export function App() {
         void refreshHardwareAndAudit();
         void refreshOfficialModels();
         void refreshMcp();
+        void bridge.plugins.installed().then((list) => { if (mounted) setPlugins(list); });
         void bridge.listSkills(init.settings.workspaceDir || undefined).then((list) => {
           if (mounted) setSkills(list);
         });
@@ -193,16 +230,9 @@ export function App() {
     };
   }, [bridge, refreshHealth, refreshHardwareAndAudit, refreshOfficialModels, refreshMcp]);
 
-  // Sync selected theme & language to <html> and <meta name="color-scheme">
-  useEffect(() => {
-    const theme = settings.theme || "warm-charcoal";
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.lang = settings.language || "ru";
-    const meta = document.querySelector('meta[name="color-scheme"]');
-    if (meta) {
-      meta.setAttribute("content", theme === "warm-paper" ? "light" : theme === "system" ? "light dark" : "dark");
-    }
-  }, [settings.theme, settings.language]);
+  useLayoutEffect(() => {
+    revealAppearance(settings);
+  }, [settings.theme, settings.language, settings.reduceMotion]);
 
   const t = useMemo(() => getStrings(settings.language), [settings.language]);
 
@@ -375,6 +405,7 @@ export function App() {
         threadId,
         assistantMsgId: res.assistantMessage.id,
       };
+      readingPositions.delete(threadId);
       setActiveStreamId(res.streamId);
       setArtifactDismissed(false);
 
@@ -440,7 +471,7 @@ export function App() {
             void bridge.updateCodeSession(sessionId, {
               title: next.title,
               workspaceDir: next.workspaceDir,
-              xallSessionId: next.xallSessionId,
+              cliSessionId: next.cliSessionId,
               modelSpec: next.modelSpec,
               effort: next.effort,
               megaThink: next.megaThink,
@@ -468,7 +499,7 @@ export function App() {
         ownerSessionId,
         (sess) => {
           if (ev.type === "session" && ev.sessionId) {
-            return { ...sess, xallSessionId: ev.sessionId, updatedAt: Date.now() };
+            return { ...sess, cliSessionId: ev.sessionId, updatedAt: Date.now() };
           }
           const nextRuns = sess.runs.map((r) => {
             if (r.id !== ev.runId) return r;
@@ -608,6 +639,7 @@ export function App() {
   const handleDeleteCodeSession = useCallback(
     async (sessionId: string) => {
       await bridge.deleteCodeSession(sessionId);
+      codeDrafts.delete(sessionId);
       const remaining = codeSessions.filter((item) => item.id !== sessionId);
       if (remaining.length === 0) {
         const fresh = await bridge.createCodeSession({ workspaceDir: settings.workspaceDir || "" });
@@ -661,7 +693,8 @@ export function App() {
   useEffect(() => {
     if (isQuickMode) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+      if (e.isComposing || e.defaultPrevented || document.querySelector("dialog[open]")) return;
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.code === "KeyN" || e.key.toLowerCase() === "n")) {
         e.preventDefault();
         if (activeTab === "code") {
           void handleNewCodeChat();
@@ -676,6 +709,8 @@ export function App() {
 
   const handleDeleteThread = async (threadId: string) => {
     await bridge.deleteThread(threadId);
+    chatDrafts.delete(threadId);
+    readingPositions.delete(threadId);
     const remaining = threads.filter((item) => item.id !== threadId);
     if (remaining.length === 0) {
       const fresh = await bridge.createThread({ projectId: null });
@@ -733,8 +768,8 @@ export function App() {
       setActiveTab("projects");
       return true;
     }
-    if (command === "store") {
-      setActiveTab("store");
+    if (command === "store" || command === "plugins") {
+      openStore(command === "plugins");
       return true;
     }
     if (command === "settings") {
@@ -755,24 +790,8 @@ export function App() {
     }
     if (command === "model") {
       if (activeThread) {
-        const low = args.toLowerCase();
-        const cycle = ["xallbi-nam", "xallmi-lem", "xallmi-hom", "xallbi-ion", "xallbi-com"];
-        const curIdx = cycle.indexOf(activeThread.model);
-        const nextModel =
-          low.includes("nam") || low.includes("73") || low.includes("moa")
-            ? "xallbi-nam"
-            : low.includes("com")
-              ? "xallbi-com"
-              : low.includes("ion") || low.includes("35")
-                ? "xallbi-ion"
-                : low.includes("hom")
-                  ? "xallmi-hom"
-                  : low.includes("auto")
-                    ? "xall-auto"
-                    : low.includes("lem") || low.includes("9")
-                      ? "xallmi-lem"
-                      : cycle[(curIdx + 1) % cycle.length];
-        await handleUpdateActiveThread({ model: nextModel });
+        const model = selectBuiltin(args, activeThread.model, "chat");
+        if (model !== activeThread.model) await handleUpdateActiveThread({ model });
       }
       return true;
     }
@@ -797,16 +816,16 @@ export function App() {
         const md =
           lang === "ru"
             ? [
-                "### Статус сессии XaLL Desktop",
-                `- **Модель:** \`${activeThread.model}\` (Effort: \`${activeThread.effort}\`${activeThread.megaThink ? ", MegaThink" : ""})`,
+                "### Статус сессии Tavi Desktop",
+                `- **Модель:** \`${localModelLabel(activeThread.model) ?? activeThread.model}\` (Effort: \`${activeThread.effort}\`${activeThread.megaThink ? ", MegaThink" : ""})`,
                 `- **Контекст:** \`${budget.formattedUsed} / ${budget.formattedLimit}\` (**${budget.pct}%**) · сообщений: **${activeThread.messages.length}**`,
                 `- **GPU / VRAM:** ${gpuLine}`,
                 `- **Приватность сети:** ${auditLine}`,
                 budget.pct >= 60 ? "\n> Совет: введите `/compact` для сжатия ранней истории и освобождения контекста." : "",
               ].filter(Boolean).join("\n")
             : [
-                "### XaLL Desktop Session Status",
-                `- **Model:** \`${activeThread.model}\` (Effort: \`${activeThread.effort}\`${activeThread.megaThink ? ", MegaThink" : ""})`,
+                "### Tavi Desktop Session Status",
+                `- **Model:** \`${localModelLabel(activeThread.model) ?? activeThread.model}\` (Effort: \`${activeThread.effort}\`${activeThread.megaThink ? ", MegaThink" : ""})`,
                 `- **Context Window:** \`${budget.formattedUsed} / ${budget.formattedLimit}\` (**${budget.pct}%**) · messages: **${activeThread.messages.length}**`,
                 `- **GPU / VRAM:** ${gpuLine}`,
                 `- **Network Privacy:** ${auditLine}`,
@@ -917,47 +936,46 @@ export function App() {
     );
   }
 
+  const autoCompact = narrow && activeTab === "chat" && !!activeArtifact;
+  const collapsed = autoCompact ? narrowOverride ?? true : compactNav;
+  const toggleSidebar = () => {
+    if (autoCompact) setNarrowOverride(!collapsed);
+    else setCompactNav((value) => !value);
+  };
+  const streamingThreadId = activeStreamId ? streamMetaRef.current?.threadId : undefined;
   const connectedMcpCount = mcpServers.filter((s) => s.connected).length;
+  const showSettings = () => {
+    setSettingsInitialTab("appearance");
+    setSettingsOpen(true);
+  };
+  const selectChat = (id: string) => {
+    setActiveTab("chat");
+    setActiveThreadId(id);
+    setSelectedArtifactId(null);
+    setArtifactDismissed(false);
+  };
 
   return (
-    <div className="app-shell">
-      <header className="titlebar">
-        <div className="titlebar-left">
-          <div className="titlebar-brand">
-            <XaLLMark size={16} />
-            <span>{t.appName}</span>
-          </div>
-        </div>
-
-        <div className="titlebar-right">
-          <div className="titlebar-actions">
-            <button
-              type="button"
-              className="win-btn"
-              onClick={() => void bridge.windowControl("minimize")}
-              aria-label={t.minimize}
-            >
-              <Minus size={14} />
-            </button>
-            <button
-              type="button"
-              className="win-btn"
-              onClick={() => void bridge.windowControl("maximize")}
-              aria-label={t.maximize}
-            >
-              <Square size={12} />
-            </button>
-            <button
-              type="button"
-              className="win-btn close"
-              onClick={() => void bridge.windowControl("close")}
-              aria-label={t.close}
-            >
-              <X size={14} />
-            </button>
-          </div>
-        </div>
-      </header>
+    <div className="app-shell" data-compact={collapsed}>
+      <WorkspaceBar
+        t={t}
+        tab={activeTab}
+        collapsed={collapsed}
+        theme={settings.theme}
+        threads={threads}
+        sessions={codeSessions}
+        projects={projects}
+        onTheme={(theme) => void bridge.saveSettings({ theme }).then(setSettings)}
+        onCollapse={toggleSidebar}
+        onSettings={showSettings}
+        onNewChat={() => void handleNewChat(null)}
+        onNewCodeChat={() => void handleNewCodeChat()}
+        onTab={setActiveTab}
+        onThread={selectChat}
+        onSession={handleSelectCodeSession}
+        onProject={(id) => { setSelectedProject(id); setActiveTab("projects"); }}
+        onWindow={(action) => bridge.windowControl(action)}
+      />
 
       <div className="workspace-body">
         <Sidebar
@@ -976,11 +994,7 @@ export function App() {
           canCreateNewCodeChat={!isOnEmptyNewCodeChat}
           onNewChat={() => void handleNewChat(null)}
           onNewCodeChat={() => void handleNewCodeChat()}
-          onSelectThread={(id) => {
-            setActiveThreadId(id);
-            setSelectedArtifactId(null);
-            setArtifactDismissed(false);
-          }}
+          onSelectThread={selectChat}
           onDeleteThread={(id) => void handleDeleteThread(id)}
           onSelectCodeSession={handleSelectCodeSession}
           onDeleteCodeSession={(id) => void handleDeleteCodeSession(id)}
@@ -991,243 +1005,287 @@ export function App() {
             void refreshHealth();
             void refreshHardwareAndAudit();
           }}
-          onOpenSettings={() => {
-            setSettingsInitialTab("appearance");
-            setSettingsOpen(true);
-          }}
+          onOpenSettings={showSettings}
           mcpCount={connectedMcpCount}
         />
 
         <main className="main-stage">
-          {activeTab === "chat" && activeThread ? (
-            <>
-              <section className="chat-column" aria-label={t.tabChat}>
-                <ChatView
-                  t={t}
-                  thread={activeThread}
-                  project={activeProject}
-                  externalProviders={settings.externalProviders || []}
-                  isStreaming={Boolean(activeStreamId)}
-                  activeArtifactId={activeArtifact?.id ?? null}
-                  canCreateNewChat={!isOnEmptyNewChat}
-                  onNewChat={() => void handleNewChat(activeThread.projectId)}
-                  onForkFromMessage={(messageId) => {
-                    void (async () => {
-                      const forked = await bridge.forkThread(activeThread.id, messageId);
-                      if (forked) {
-                        setThreads((prev) => [forked, ...prev]);
-                        setActiveThreadId(forked.id);
-                        setSelectedArtifactId(null);
-                        setArtifactDismissed(false);
-                      }
-                    })();
-                  }}
-                  onSelectArtifact={(art) => {
-                    setSelectedArtifactId(art.id);
-                    setArtifactDismissed(false);
-                  }}
-                  onQuickStarter={(prompt) => void handleSend(prompt, [])}
-                />
-                <Composer
-                  t={t}
-                  language={settings.language || "ru"}
-                  skills={skills}
-                  model={activeThread.model}
-                  effort={activeThread.effort}
-                  megaThink={activeThread.megaThink}
-                  projectId={activeThread.projectId}
-                  projects={projects}
-                  externalProviders={settings.externalProviders || []}
-                  contextBudget={computeThreadContextUsage(activeThread.messages, activeThread.model)}
-                  isStreaming={Boolean(activeStreamId)}
-                  isCompacting={isCompacting}
-                  demoOpenDropdown={demoOpenDropdown}
-                  demoSlashOpen={demoSlashOpen}
-                  onModelChange={(model) => void handleUpdateActiveThread({ model })}
-                  onEffortChange={(effort) => void handleUpdateActiveThread({ effort })}
-                  onMegaThinkChange={(megaThink) => void handleUpdateActiveThread({ megaThink })}
-                  onProjectChange={(projectId) => void handleUpdateActiveThread({ projectId })}
-                  onShowStatus={() => void handleChatSlashCommand({ command: "status", args: "", raw: "/status" })}
-                  onSlashCommand={handleChatSlashCommand}
-                  onSend={(c, a) => void handleSend(c, a)}
-                  onStop={() => {
-                    if (activeStreamId) void bridge.stopStream(activeStreamId);
-                  }}
-                />
-              </section>
+          <Suspense fallback={<span role="status" className="stage-loading">{settings.language === "en" ? "Loading…" : "Загрузка…"}</span>}>
+            {activeTab === "chat" && activeThread ? (
+              <>
+                <section className="chat-column" data-empty={!activeThread.messages.length} aria-label={t.tabChat}>
+                  <ChatView
+                    readingPositions={readingPositions}
+                    t={t}
+                    threads={threads}
+                    onOpenThread={selectChat}
+                    thread={activeThread}
+                    project={activeProject}
+                    externalProviders={settings.externalProviders || []}
+                    isStreaming={activeThread.id === streamingThreadId}
+                    streamingThreadId={streamingThreadId}
+                    activeArtifactId={activeArtifact?.id ?? null}
+                    canCreateNewChat={!isOnEmptyNewChat}
+                    onNewChat={() => void handleNewChat(activeThread.projectId)}
+                    onForkFromMessage={(messageId, threadId = activeThread.id) => {
+                      void (async () => {
+                        const forked = await bridge.forkThread(threadId, messageId);
+                        if (forked) {
+                          setThreads((prev) => [forked, ...prev]);
+                          setActiveThreadId(forked.id);
+                          setSelectedArtifactId(null);
+                          setArtifactDismissed(false);
+                        }
+                      })();
+                    }}
+                    onSelectArtifact={(art) => {
+                      setSelectedArtifactId(art.id);
+                      setArtifactDismissed(false);
+                    }}
+                  />
+                  <Composer
+                    key={activeThread.id}
+                    threadId={activeThread.id}
+                    drafts={chatDrafts}
+                    welcome={!activeThread.messages.length}
+                    t={t}
+                    language={settings.language || "ru"}
+                    skills={skills}
+                    plugins={plugins}
+                    model={activeThread.model}
+                    effort={activeThread.effort}
+                    megaThink={activeThread.megaThink}
+                    projectId={activeThread.projectId}
+                    projects={projects}
+                    externalProviders={settings.externalProviders || []}
+                    contextBudget={computeThreadContextUsage(activeThread.messages, activeThread.model)}
+                    isStreaming={Boolean(activeStreamId)}
+                    onReturnToStream={streamingThreadId && streamingThreadId !== activeThread.id &&
+                      threads.some((item) => item.id === streamingThreadId) ? () => selectChat(streamingThreadId) : undefined}
+                    isCompacting={isCompacting}
+                    demoOpenDropdown={demoOpenDropdown}
+                    demoSlashOpen={demoSlashOpen}
+                    onModelChange={(model) => void handleUpdateActiveThread({ model })}
+                    onEffortChange={(effort) => void handleUpdateActiveThread({ effort })}
+                    onMegaThinkChange={(megaThink) => void handleUpdateActiveThread({ megaThink })}
+                    onProjectChange={(projectId) => void handleUpdateActiveThread({ projectId })}
+                    onShowStatus={() => void handleChatSlashCommand({ command: "status", args: "", raw: "/status" })}
+                    onSlashCommand={handleChatSlashCommand}
+                    onSend={handleSend}
+                    onStop={() => {
+                      if (activeStreamId) void bridge.stopStream(activeStreamId);
+                    }}
+                  />
+                </section>
 
-              {activeArtifact ? (
-                <ArtifactPane
-                  t={t}
-                  artifact={activeArtifact}
-                  versions={artifactVersions}
-                  theme={settings.theme}
-                  onSelectVersion={(id) => setSelectedArtifactId(id)}
-                  onSaveFile={(name, content) => void bridge.saveArtifactFile(name, content)}
-                  onDelete={async (art) => {
-                    const updated = await bridge.deleteThreadArtifact(
-                      activeThread.id,
-                      art.messageId,
-                      art.id,
-                    );
-                    if (updated) {
-                      setThreads((prev) =>
-                        prev.map((thr) => (thr.id === updated.id ? updated : thr)),
+                {activeArtifact ? (
+                  <ArtifactPane
+                    t={t}
+                    artifact={activeArtifact}
+                    versions={artifactVersions}
+                    theme={settings.theme}
+                    onSelectVersion={(id) => setSelectedArtifactId(id)}
+                    onSaveFile={(name, content) => void bridge.saveArtifactFile(name, content)}
+                    onDelete={async (art) => {
+                      const updated = await bridge.deleteThreadArtifact(
+                        activeThread.id,
+                        art.messageId,
+                        art.id,
                       );
-                      setSelectedArtifactId(null);
+                      if (updated) {
+                        setThreads((prev) =>
+                          prev.map((thr) => (thr.id === updated.id ? updated : thr)),
+                        );
+                        setSelectedArtifactId(null);
+                      }
+                    }}
+                    onClose={() => setArtifactDismissed(true)}
+                  />
+                ) : null}
+              </>
+            ) : null}
+
+            {(visitedArena || activeTab === "compare") && (
+              <div className="arena-stage" hidden={activeTab !== "compare"}>
+              <CompareView
+                t={t}
+                projects={projects}
+                externalProviders={settings.externalProviders || []}
+                defaultEffort={settings.defaultEffort}
+                onStartCompare={(params) => bridge.compareModels(params)}
+                onStopCompare={(id) => bridge.stopCompare(id)}
+                onSubscribeCompare={bridge.onCompareEvent}
+                onPromoteWinner={async (params) => {
+                  const created = await bridge.promoteCompareWinner(params);
+                  setThreads((prev) => [created, ...prev]);
+                  setActiveThreadId(created.id);
+                  setSelectedArtifactId(null);
+                  setArtifactDismissed(false);
+                  setActiveTab("chat");
+                }}
+              />
+              </div>
+            )}
+
+            {activeTab === "models" ? (
+              <ModelsView
+                t={t}
+                lang={settings.language || "ru"}
+                hardware={hardware}
+                audit={audit}
+                modelsDir={modelsDir}
+                models={officialModels}
+                onRefreshHardware={() => void refreshHardwareAndAudit()}
+                onRefreshModels={() => void refreshOfficialModels()}
+                onPickModelsDir={() => {
+                  void bridge.pickModelsDir().then((dir) => {
+                    if (dir) {
+                      setModelsDir(dir);
+                      void refreshOfficialModels();
                     }
-                  }}
-                  onClose={() => setArtifactDismissed(true)}
-                />
-              ) : null}
-            </>
-          ) : null}
+                  });
+                }}
+                onDownloadModel={(modelId) => {
+                  void bridge.startModelDownload(modelId);
+                }}
+                onCancelDownload={(modelId) => {
+                  void bridge.cancelModelDownload(modelId);
+                }}
+                onDeleteModel={(modelId) => {
+                  void bridge.deleteOfficialModel(modelId).then(() => void refreshOfficialModels());
+                }}
+                onClearAudit={() => {
+                  void bridge.clearNetworkAudit().then(setAudit);
+                }}
+              />
+            ) : null}
 
-          {activeTab === "compare" ? (
-            <CompareView
-              t={t}
-              projects={projects}
-              externalProviders={settings.externalProviders || []}
-              defaultEffort={settings.defaultEffort}
-              onStartCompare={(params) => bridge.compareModels(params)}
-              onStopCompare={(id) => bridge.stopCompare(id)}
-              onSubscribeCompare={(cb) => bridge.onCompareEvent(cb)}
-              onPromoteWinner={async (params) => {
-                const created = await bridge.promoteCompareWinner(params);
-                setThreads((prev) => [created, ...prev]);
-                setActiveThreadId(created.id);
-                setSelectedArtifactId(null);
-                setArtifactDismissed(false);
-                setActiveTab("chat");
-              }}
-            />
-          ) : null}
-
-          {activeTab === "models" ? (
-            <ModelsView
-              t={t}
-              lang={settings.language || "ru"}
-              hardware={hardware}
-              audit={audit}
-              modelsDir={modelsDir}
-              models={officialModels}
-              onRefreshHardware={() => void refreshHardwareAndAudit()}
-              onRefreshModels={() => void refreshOfficialModels()}
-              onPickModelsDir={() => {
-                void bridge.pickModelsDir().then((dir) => {
-                  if (dir) {
-                    setModelsDir(dir);
-                    void refreshOfficialModels();
+            {activeTab === "projects" ? (
+              <ProjectsView
+                selectedId={selectedProject}
+                setSelectedId={setSelectedProject}
+                drafts={projectDrafts}
+                threads={threads}
+                onOpenThread={selectChat}
+                t={t}
+                projects={projects}
+                onCreateProject={async (input) => {
+                  const created = await bridge.createProject(input);
+                  setProjects((prev) => [created, ...prev]);
+                  return created;
+                }}
+                onUpdateProject={async (id, patch) => {
+                  const updated = await bridge.updateProject(id, patch);
+                  if (updated) {
+                    setProjects((prev) => prev.map((p) => (p.id === id ? updated : p)));
                   }
-                });
-              }}
-              onDownloadModel={(modelId) => {
-                void bridge.startModelDownload(modelId);
-              }}
-              onCancelDownload={(modelId) => {
-                void bridge.cancelModelDownload(modelId);
-              }}
-              onDeleteModel={(modelId) => {
-                void bridge.deleteOfficialModel(modelId).then(() => void refreshOfficialModels());
-              }}
-              onClearAudit={() => {
-                void bridge.clearNetworkAudit().then(setAudit);
-              }}
-            />
-          ) : null}
+                }}
+                onDeleteProject={async (id) => {
+                  if (!(await bridge.deleteProject(id))) return;
+                  projectDrafts.delete(id);
+                  setProjects((prev) => prev.filter((p) => p.id !== id));
+                  setThreads((prev) => prev.map((t) => (t.projectId === id ? { ...t, projectId: null } : t)));
+                }}
+                onPickFiles={async (id) => {
+                  const updated = await bridge.pickProjectFiles(id);
+                  if (updated) {
+                    setProjects((prev) => prev.map((p) => (p.id === id ? updated : p)));
+                  }
+                }}
+                onPickFolder={async (id) => {
+                  const res = await bridge.pickProjectFolder(id);
+                  if (res.project) {
+                    setProjects((prev) => prev.map((p) => (p.id === id ? res.project! : p)));
+                  }
+                  return { addedCount: res.addedCount, skippedCount: res.skippedCount };
+                }}
+                onSearchRag={(id, query) => bridge.searchProjectRag(id, query, 5)}
+                onRemoveFile={async (id, fileId) => {
+                  const updated = await bridge.removeProjectFile(id, fileId);
+                  if (updated) {
+                    setProjects((prev) => prev.map((p) => (p.id === id ? updated : p)));
+                  }
+                }}
+                onStartChatInProject={(projectId) => void handleNewChat(projectId)}
+              />
+            ) : null}
 
-          {activeTab === "projects" ? (
-            <ProjectsView
-              t={t}
-              projects={projects}
-              onCreateProject={async (input) => {
-                const created = await bridge.createProject(input);
-                setProjects((prev) => [created, ...prev]);
-                return created;
-              }}
-              onUpdateProject={async (id, patch) => {
-                const updated = await bridge.updateProject(id, patch);
-                if (updated) {
-                  setProjects((prev) => prev.map((p) => (p.id === id ? updated : p)));
-                }
-              }}
-              onDeleteProject={async (id) => {
-                await bridge.deleteProject(id);
-                setProjects((prev) => prev.filter((p) => p.id !== id));
-                setThreads((prev) => prev.map((t) => (t.projectId === id ? { ...t, projectId: null } : t)));
-              }}
-              onPickFiles={async (id) => {
-                const updated = await bridge.pickProjectFiles(id);
-                if (updated) {
-                  setProjects((prev) => prev.map((p) => (p.id === id ? updated : p)));
-                }
-              }}
-              onPickFolder={async (id) => {
-                const res = await bridge.pickProjectFolder(id);
-                if (res.project) {
-                  setProjects((prev) => prev.map((p) => (p.id === id ? res.project! : p)));
-                }
-                return { addedCount: res.addedCount, skippedCount: res.skippedCount };
-              }}
-              onSearchRag={(id, query) => bridge.searchProjectRag(id, query, 5)}
-              onRemoveFile={async (id, fileId) => {
-                const updated = await bridge.removeProjectFile(id, fileId);
-                if (updated) {
-                  setProjects((prev) => prev.map((p) => (p.id === id ? updated : p)));
-                }
-              }}
-              onStartChatInProject={(projectId) => void handleNewChat(projectId)}
-            />
-          ) : null}
+            {activeTab === "code" && activeCodeSession ? (
+              <CodeWorkspace
+                key={activeCodeSession.id}
+                drafts={codeDrafts}
+                t={t}
+                language={settings.language || "ru"}
+                bridge={bridge}
+                session={activeCodeSession}
+                initialDir={workspaceError ? "" : settings.workspaceDir}
+                workspaceError={workspaceError}
+                recentDirs={settings.recentWorkspaces || []}
+                mcpServers={mcpServers}
+                plugins={plugins}
+                externalProviders={settings.externalProviders || []}
+                defaultModel={settings.defaultModel}
+                demoSlashOpen={demoSlashOpen}
+                onMutateSession={mutateCodeSession}
+                onRegisterRunOwner={registerCodeRunOwner}
+                onOpenSettings={() => {
+                  setSettingsInitialTab("appearance");
+                  setSettingsOpen(true);
+                }}
+                onOpenMcpSettings={() => {
+                  setSettingsInitialTab("mcp");
+                  setSettingsOpen(true);
+                }}
+                onOpenStore={openStore}
+                onWorkspaceDirChanged={(next) => {
+                  const dir = next.workspaceDir;
+                  setWorkspaceError("");
+                  setSettings(next);
+                  mutateCodeSession(activeCodeSession.id, (prev) => ({ ...prev, workspaceDir: dir }), true);
+                  void bridge.listSkills(dir).then(setSkills);
+                }}
+              />
+            ) : null}
 
-          {activeTab === "code" && activeCodeSession ? (
-            <CodeWorkspace
-              t={t}
-              language={settings.language || "ru"}
-              bridge={bridge}
-              session={activeCodeSession}
-              initialDir={workspaceError ? "" : settings.workspaceDir}
-              workspaceError={workspaceError}
-              recentDirs={settings.recentWorkspaces || []}
-              mcpServers={mcpServers}
-              externalProviders={settings.externalProviders || []}
-              defaultModel={settings.defaultModel}
-              demoSlashOpen={demoSlashOpen}
-              onMutateSession={mutateCodeSession}
-              onRegisterRunOwner={registerCodeRunOwner}
-              onOpenSettings={() => {
-                setSettingsInitialTab("appearance");
-                setSettingsOpen(true);
-              }}
-              onOpenMcpSettings={() => {
-                setSettingsInitialTab("mcp");
-                setSettingsOpen(true);
-              }}
-              onOpenStore={() => setActiveTab("store")}
-              onWorkspaceDirChanged={(next) => {
-                const dir = next.workspaceDir;
-                setWorkspaceError("");
-                setSettings(next);
-                mutateCodeSession(activeCodeSession.id, (prev) => ({ ...prev, workspaceDir: dir }), true);
-                void bridge.listSkills(dir).then(setSkills);
-              }}
-            />
-          ) : null}
-
-          {activeTab === "store" ? (
-            <SkillsStoreView
-              t={t}
-              language={settings.language || "ru"}
-              bridge={bridge}
-              installedSkills={skills}
-              workspaceDir={settings.workspaceDir}
-              registryRepo={settings.skillsRegistryRepo || "mibuchik/xall-skills"}
-              onSkillsChanged={async () => {
-                const refreshed = await bridge.listSkills(settings.workspaceDir || undefined);
-                setSkills(refreshed);
-              }}
-            />
-          ) : null}
+            {activeTab === "store" ? (
+              <SkillsStoreView
+                t={t}
+                language={settings.language || "ru"}
+                bridge={bridge}
+                installedSkills={skills}
+                installedPlugins={plugins}
+                startWithPlugins={startWithPlugins}
+                onPluginsChanged={async () => {
+                  const [installed, nextSkills] = await Promise.all([
+                    bridge.plugins.installed(),
+                    bridge.listSkills(settings.workspaceDir || undefined),
+                    refreshMcp(),
+                  ]);
+                  setPlugins(installed);
+                  setSkills(nextSkills);
+                }}
+                onUsePlugin={(label, target) => {
+                  // Insert into the existing draft. Do not discard attachments or start a run.
+                  if (target === "chat" && activeThread) {
+                    const draft = chatDrafts.get(activeThread.id);
+                    chatDrafts.set(activeThread.id, { text: label + " " + (draft?.text ?? ""), attachments: draft?.attachments ?? [] });
+                  } else if (target === "code" && activeCodeSession) {
+                    const draft = codeDrafts.get(activeCodeSession.id);
+                    codeDrafts.set(activeCodeSession.id, {
+                      prompt: label + " " + (draft?.prompt ?? ""), dir: draft?.dir ?? settings.workspaceDir, files: draft?.files ?? [],
+                    });
+                  }
+                  setActiveTab(target);
+                }}
+                workspaceDir={settings.workspaceDir}
+                registryRepo={settings.skillsRegistryRepo || "mibuchik/tavi-skills"}
+                onSkillsChanged={async () => {
+                  const refreshed = await bridge.listSkills(settings.workspaceDir || undefined);
+                  setSkills(refreshed);
+                }}
+              />
+            ) : null}
+          </Suspense>
         </main>
       </div>
 

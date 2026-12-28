@@ -1,3 +1,4 @@
+import { defaultCodeModelSpec, validatedChatModel, validatedCodeModel } from "../src/lib/modelSelection";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -6,7 +7,9 @@ import { canonicalWorkspace } from "./workspacePolicy";
 import { normalizeEndpoint } from "./endpoints";
 import { removeArtifactFromMessageContent } from "../src/lib/artifacts";
 import { estimateChatMessagesTokens } from "../src/lib/contextBudget";
-import { defaultModelsDir } from "./modelManager";
+import { defaultDataDir, defaultGatewayKey, defaultModelsDir } from "./profilePaths";
+export { defaultConfigDir, defaultDataDir } from "./profilePaths";
+import { DEFAULT_SKILLS_REPO, currentSkillsRepo } from "./skillStore";
 import type {
   AppSettings,
   AutomationRule,
@@ -47,21 +50,42 @@ interface PersistedData {
   gatewayApproval?: { origin: string; keyPath: string };
 }
 
-export function defaultDataDir(): string {
-  const xdg = process.env.XDG_DATA_HOME;
-  return path.join(xdg || path.join(os.homedir(), ".local", "share"), "xall-desktop");
-}
+// Migrate model metadata only. User text, attachments, completed runs and third-party IDs stay intact.
+function migrateStoredModels(data: PersistedData): boolean {
+  let changed = false;
+  function chat(model: string): string {
+    const next = validatedChatModel(model);
+    if (next !== model) changed = true;
+    return next;
+  }
+  function code(spec: string): string {
+    const next = validatedCodeModel(spec);
+    if (next !== spec) changed = true;
+    return next;
+  }
 
-export function defaultConfigDir(): string {
-  const xdg = process.env.XDG_CONFIG_HOME;
-  return path.join(xdg || path.join(os.homedir(), ".config"), "xall-desktop");
+  data.settings.defaultModel = chat(data.settings.defaultModel);
+  for (const thread of data.threads) {
+    if (!thread || typeof thread !== "object") continue;
+    thread.model = chat(thread.model);
+    if (!Array.isArray(thread.messages)) continue;
+    for (const message of thread.messages) {
+      if (message?.model !== undefined) message.model = chat(message.model);
+    }
+  }
+  for (const session of data.codeSessions ?? []) {
+    session.modelSpec = code(session.modelSpec);
+    for (const run of session.runs) run.modelSpec = code(run.modelSpec);
+  }
+  for (const question of data.sideQuestions ?? []) question.model = chat(question.model);
+  for (const rule of data.automations ?? []) rule.modelSpec = code(rule.modelSpec);
+  return changed;
 }
 
 export function defaultSettings(): AppSettings {
-  const xdgCfg = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
   return {
     apiUrl: "http://127.0.0.1:8787",
-    keyPath: path.join(xdgCfg, "xall-api", "personal.key"),
+    keyPath: defaultGatewayKey(),
     modelsDir: defaultModelsDir(),
     defaultModel: "xallmi-lem",
     defaultEffort: "high",
@@ -69,8 +93,9 @@ export function defaultSettings(): AppSettings {
     workspaceDir: "",
     recentWorkspaces: [],
     theme: "warm-charcoal",
+    reduceMotion: false,
     language: "ru",
-    skillsRegistryRepo: "mibuchik/xall-skills",
+    skillsRegistryRepo: DEFAULT_SKILLS_REPO,
     skillsRegistryBranch: "main",
     externalProviders: [],
   };
@@ -84,7 +109,8 @@ export class DesktopStore {
     this.filePath = filePath || path.join(defaultDataDir(), "state.json");
     this.data = this.load();
     // Persist canonical root identities before a later launch can re-resolve legacy paths.
-    if (this.data.approvedWorkspaces && this.data.settings.workspaceDir) this.persist();
+    const migrated = migrateStoredModels(this.data);
+    if (migrated || (this.data.approvedWorkspaces && this.data.settings.workspaceDir)) this.persist();
   }
 
   private load(): PersistedData {
@@ -101,6 +127,9 @@ export class DesktopStore {
     try {
       const parsed = JSON.parse(fs.readFileSync(this.filePath, "utf-8")) as Partial<PersistedData>;
       const mergedSettings: AppSettings = { ...defaultSettings(), ...(parsed.settings || {}) };
+      if (mergedSettings.skillsRegistryRepo) {
+        mergedSettings.skillsRegistryRepo = currentSkillsRepo(mergedSettings.skillsRegistryRepo);
+      }
       // Migrate legacy default where workspaceDir was auto-filled with os.homedir() before user picked a folder
       if (
         mergedSettings.workspaceDir &&
@@ -129,8 +158,9 @@ export class DesktopStore {
       mergedSettings.workspaceDir = approvedWorkspaces[mergedSettings.workspaceDir] || "";
       mergedSettings.recentWorkspaces = [...new Set(recent.map((dir) => approvedWorkspaces[dir]).filter(Boolean))];
       const canonicalSavedRoot = (dir: string) => approvedWorkspaces[dir] || dir;
-      const sanitizedCodeSessions: CodeSession[] = rawCodeSessions.map((sess) => ({
+      const sanitizedCodeSessions: CodeSession[] = rawCodeSessions.map(({ xallSessionId, ...sess }: CodeSession & { xallSessionId?: string }) => ({
         ...sess,
+        cliSessionId: sess.cliSessionId ?? xallSessionId,
         workspaceDir: canonicalSavedRoot(sess.workspaceDir),
         runs: Array.isArray(sess.runs)
           ? sess.runs.map((r) =>
@@ -213,6 +243,7 @@ export class DesktopStore {
 
   updateSettings(patch: Partial<AppSettings>): AppSettings {
     this.data.settings = { ...this.data.settings, ...patch };
+    this.data.settings.defaultModel = validatedChatModel(this.data.settings.defaultModel);
     this.persist();
     return this.getSettings();
   }
@@ -286,7 +317,7 @@ export class DesktopStore {
       id: `thr_${crypto.randomBytes(8).toString("hex")}`,
       title: opts?.title?.trim() || "New chat",
       projectId: opts?.projectId ?? null,
-      model: opts?.model || s.defaultModel,
+      model: validatedChatModel(opts?.model || s.defaultModel),
       effort: opts?.effort || s.defaultEffort,
       megaThink: s.megaThink,
       messages: [],
@@ -305,6 +336,7 @@ export class DesktopStore {
     const t = this.getThread(threadId);
     if (!t) return null;
     Object.assign(t, patch, { updatedAt: Date.now() });
+    t.model = validatedChatModel(t.model);
     this.persist();
     return t;
   }
@@ -357,7 +389,7 @@ export class DesktopStore {
       id: `thr_${crypto.randomBytes(8).toString("hex")}`,
       title,
       projectId: params.projectId ?? null,
-      model: params.model,
+      model: validatedChatModel(params.model),
       effort: params.effort,
       megaThink: this.data.settings.megaThink,
       messages: [
@@ -372,7 +404,7 @@ export class DesktopStore {
           role: "assistant",
           content: params.answer,
           thinking: params.thinking || undefined,
-          model: params.model,
+          model: validatedChatModel(params.model),
           effort: params.effort,
           metrics: params.metrics,
           createdAt: now + 1,
@@ -416,21 +448,12 @@ export class DesktopStore {
   }): CodeSession {
     const now = Date.now();
     const s = this.data.settings;
-    const lowDef = s.defaultModel.toLowerCase();
-    const defaultModelSpec = lowDef.includes("nam")
-      ? "xall-turbo/xallbi-nam:latest"
-      : lowDef.includes("com")
-        ? "xall-turbo/xallbi-com:latest"
-        : lowDef.includes("ion")
-          ? "xall-turbo/xallbi-ion:latest"
-          : lowDef.includes("hom")
-            ? "xall-turbo/xallmi-hom:latest"
-            : "xall-turbo/xallmi-lem:latest";
+    const defaultModelSpec = defaultCodeModelSpec(s.defaultModel);
     const session: CodeSession = {
       id: `code_${crypto.randomBytes(8).toString("hex")}`,
       title: opts?.title?.trim() || "New code chat",
       workspaceDir: opts?.workspaceDir ?? s.workspaceDir ?? "",
-      modelSpec: opts?.modelSpec || defaultModelSpec,
+      modelSpec: validatedCodeModel(opts?.modelSpec || defaultModelSpec),
       effort: opts?.effort || s.defaultEffort || "high",
       megaThink: opts?.megaThink ?? s.megaThink ?? false,
       worktree: opts?.worktree ?? false,
@@ -451,7 +474,7 @@ export class DesktopStore {
         CodeSession,
         | "title"
         | "workspaceDir"
-        | "xallSessionId"
+        | "cliSessionId"
         | "modelSpec"
         | "effort"
         | "megaThink"
@@ -464,9 +487,11 @@ export class DesktopStore {
     const sess = this.getCodeSession(sessionId);
     if (!sess) return null;
     const safePatch: typeof patch = { ...patch };
+    if (safePatch.modelSpec !== undefined) safePatch.modelSpec = validatedCodeModel(safePatch.modelSpec);
     if (Array.isArray(safePatch.runs)) {
       safePatch.runs = safePatch.runs.slice(-40).map((r: CodeRunRecord) => ({
         ...r,
+        modelSpec: validatedCodeModel(r.modelSpec),
         output: r.output ? r.output.slice(0, 24_000) : "",
         answer: r.answer ? r.answer.slice(0, 64_000) : "",
         tools: Array.isArray(r.tools)
@@ -496,7 +521,7 @@ export class DesktopStore {
   appendMessage(threadId: string, msg: ChatMessage): ChatThread | null {
     const t = this.getThread(threadId);
     if (!t) return null;
-    t.messages.push(msg);
+    t.messages.push(msg.model === undefined ? msg : { ...msg, model: validatedChatModel(msg.model) });
     if (t.title === "New chat" && msg.role === "user" && msg.content.trim()) {
       t.title = msg.content.trim().replace(/\s+/g, " ").slice(0, 56);
     }
@@ -511,6 +536,7 @@ export class DesktopStore {
     const m = t.messages.find((item) => item.id === messageId);
     if (!m) return;
     Object.assign(m, patch);
+    if (m.model !== undefined) m.model = validatedChatModel(m.model);
     t.updatedAt = Date.now();
     this.persist();
   }
@@ -622,6 +648,7 @@ export class DesktopStore {
   }
 
   upsertSideQuestion(rec: SideQuestionRecord): SideQuestionRecord {
+    rec = { ...rec, model: validatedChatModel(rec.model) };
     const all = this.data.sideQuestions || [];
     const idx = all.findIndex((q) => q.id === rec.id);
     if (idx >= 0) all[idx] = rec;
@@ -746,7 +773,7 @@ export class DesktopStore {
       kind: input.kind === "shell" ? "shell" : "agent",
       prompt: input.prompt.trim().slice(0, 16_000),
       intervalMinutes,
-      modelSpec: input.modelSpec || existing?.modelSpec || "xall-turbo/xallmi-lem:latest",
+      modelSpec: validatedCodeModel(input.modelSpec || existing?.modelSpec || ""),
       permissionMode: input.permissionMode || existing?.permissionMode || "workspace-write",
       enabled,
       lastRunAt: existing?.lastRunAt,

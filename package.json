@@ -1,16 +1,17 @@
 {
-  "name": "xall-desktop",
+  "name": "tavi-desktop",
   "version": "0.4.1",
   "private": true,
-  "description": "Cross-platform Linux (Wayland/X11) & Windows AI workspace for XaLLbi NaM 73B (1M MoA), XaLLbi IoN/CoM, and XaLLmi LeM/HoM, with Chat, Artifacts, Projects, Code, local MCP, and Quick Entry",
+  "description": "Tavi Desktop by Aperfold brings chat, projects, artifacts, plugins and Tavi Code to Linux and Windows with Thread 1, Dabl 1 and Fimno 1.",
+  "author": "Aperfold",
   "license": "AGPL-3.0-or-later",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/mibuchik/xall-desktop.git"
+    "url": "git+https://github.com/mibuchik/tavi-desktop.git"
   },
-  "homepage": "https://github.com/mibuchik/xall-desktop#readme",
+  "homepage": "https://aperfold.vercel.app",
   "bugs": {
-    "url": "https://github.com/mibuchik/xall-desktop/issues"
+    "url": "https://github.com/mibuchik/tavi-desktop/issues"
   },
   "main": "dist-electron/main.cjs",
   "scripts": {
@@ -21,11 +22,13 @@
     "package:win": "bun run build && electron-builder --win nsis zip --x64 --publish never",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:workspace": "bun run build:renderer && electron --disable-gpu --ozone-platform=headless scripts/check-workspace.cjs",
     "dev": "vite",
     "start": "bun run build && electron . --ozone-platform=wayland"
   },
   "dependencies": {
     "dompurify": "^3.2.4",
+    "jsonc-parser": "3.3.1",
     "lucide-react": "^0.511.0",
     "marked": "^15.0.7",
     "react": "^19.1.0",

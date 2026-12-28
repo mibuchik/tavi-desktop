@@ -1,7 +1,8 @@
+import { paletteFor } from "./themePalette";
 import type { AppTheme, ArtifactItem, ChatMessage } from "./types";
 
-const XALL_ARTIFACT_RE =
-  /<xall-artifact\s+([^>]+)>([\s\S]*?)(?:<\/xall-artifact>|$)/gi;
+const ARTIFACT_RE =
+  /<(tavi|xall)-artifact\s+([^>]+)>([\s\S]*?)(?:<\/\1-artifact>|$)/gi;
 
 const FENCE_RE = /```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g;
 
@@ -41,8 +42,8 @@ export function extractArtifactsFromMessage(
   const artifacts: ArtifactItem[] = [];
   let explicitCount = 0;
 
-  // 1. Extract explicit <xall-artifact ...> blocks and strip them from prose
-  const withoutExplicit = content.replace(XALL_ARTIFACT_RE, (_match, rawAttrs: string, body: string) => {
+  // 1. Extract explicit <tavi-artifact ...> blocks and strip them from prose
+  const withoutExplicit = content.replace(ARTIFACT_RE, (_match, _prefix, rawAttrs: string, body: string) => {
     explicitCount += 1;
     const attrs = parseAttrs(rawAttrs);
     const kind = normalizeKind(attrs.type || "", attrs.language || "");
@@ -116,7 +117,7 @@ export function extractThreadArtifacts(messages: ChatMessage[]): {
 }
 
 /**
- * Permanently remove a specific extracted artifact (explicit <xall-artifact>
+ * Permanently remove a specific extracted artifact (explicit <tavi-artifact>
  * block or rich fenced code block) from an assistant message's raw markdown.
  */
 export function removeArtifactFromMessageContent(
@@ -131,7 +132,7 @@ export function removeArtifactFromMessageContent(
     const targetIdx = Number.parseInt(artifactId.slice(artPrefix.length), 10);
     if (!Number.isFinite(targetIdx) || targetIdx < 0) return content;
     let cur = 0;
-    const next = content.replace(XALL_ARTIFACT_RE, (match) => {
+    const next = content.replace(ARTIFACT_RE, (match) => {
       const hit = cur === targetIdx;
       cur += 1;
       return hit ? "" : match;
@@ -187,7 +188,7 @@ function escapeHtml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function renderOfflineMermaidSvg(source: string): string {
+function renderOfflineMermaidSvg(source: string, colors: ReturnType<typeof paletteFor>): string {
   // Lightweight offline flowchart SVG renderer (zero external CDN requests inside strict sandbox)
   const edges: Array<{ from: string; to: string; label?: string }> = [];
   const labels = new Map<string, string>();
@@ -262,9 +263,9 @@ function renderOfflineMermaidSvg(source: string): string {
       const midX = (x1 + x2) / 2;
       const midY = (y1 + y2) / 2;
       const labelEl = e.label
-        ? `<rect x="${midX - 46}" y="${midY - 11}" width="92" height="20" rx="6" fill="#0e1422" stroke="#1b2436" /><text x="${midX}" y="${midY + 3}" text-anchor="middle" font-size="11" fill="#94a3b8" font-family="IBM Plex Sans, system-ui, sans-serif">${escapeHtml(e.label.slice(0, 16))}</text>`
+        ? `<rect x="${midX - 46}" y="${midY - 11}" width="92" height="20" rx="6" fill="${colors.canvas}" stroke="${colors.muted}" /><text x="${midX}" y="${midY + 3}" text-anchor="middle" font-size="11" fill="${colors.muted}" font-family="IBM Plex Sans, system-ui, sans-serif">${escapeHtml(e.label.slice(0, 16))}</text>`
         : "";
-      return `<path d="M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}" fill="none" stroke="#68d0dd" stroke-width="1.75" marker-end="url(#arrow)" />${labelEl}`;
+      return `<path d="M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}" fill="none" stroke="${colors.accent}" stroke-width="1.75" marker-end="url(#arrow)" />${labelEl}`;
     })
     .join("");
 
@@ -273,8 +274,8 @@ function renderOfflineMermaidSvg(source: string): string {
       const pos = coords.get(id)!;
       const text = labels.get(id) || id;
       return `<g transform="translate(${pos.x}, ${pos.y})">
-        <rect width="${nodeW}" height="${nodeH}" rx="10" fill="#111827" stroke="#29354d" stroke-width="1.4" />
-        <text x="${nodeW / 2}" y="${nodeH / 2 + 5}" text-anchor="middle" font-size="13" font-weight="500" fill="#f8fafc" font-family="IBM Plex Sans, system-ui, sans-serif">${escapeHtml(text.slice(0, 26))}</text>
+        <rect width="${nodeW}" height="${nodeH}" rx="10" fill="${colors.surface}" stroke="${colors.muted}" stroke-width="1.4" />
+        <text x="${nodeW / 2}" y="${nodeH / 2 + 5}" text-anchor="middle" font-size="13" font-weight="500" fill="${colors.text}" font-family="IBM Plex Sans, system-ui, sans-serif">${escapeHtml(text.slice(0, 26))}</text>
       </g>`;
     })
     .join("");
@@ -282,7 +283,7 @@ function renderOfflineMermaidSvg(source: string): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${svgW} ${svgH}" width="100%" style="max-width:${svgW}px;height:auto;display:block;margin:auto">
     <defs>
       <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-        <path d="M 0 1 L 10 5 L 0 9 z" fill="#68d0dd" />
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="${colors.accent}" />
       </marker>
     </defs>
     ${edgeSvg}
@@ -306,10 +307,8 @@ export function buildSandboxDocument(artifact: ArtifactItem, theme: AppTheme = "
       window.matchMedia("(prefers-color-scheme: light)").matches);
 
   const scheme = isLight ? "light" : "dark";
-  const bg = isLight ? "#f5f3ee" : theme === "linear-graphite" ? "#121315" : "#1f1e1c";
-  const surf = isLight ? "#ffffff" : theme === "linear-graphite" ? "#18191c" : "#272623";
-  const fg = isLight ? "#1f1e1b" : "#ecebe4";
-  const muted = isLight ? "#5c5950" : "#aba89f";
+  const colors = paletteFor(theme, isLight);
+  const { canvas: bg, surface: surf, text: fg, muted } = colors;
   const border = isLight ? "rgba(31, 30, 27, 0.11)" : "rgba(255, 250, 238, 0.09)";
 
   const baseHead = `
@@ -353,7 +352,7 @@ export function buildSandboxDocument(artifact: ArtifactItem, theme: AppTheme = "
   }
 
   if (artifact.kind === "mermaid") {
-    return `<!doctype html><html lang="en"><head>${baseHead}</head><body><div class="stage">${renderOfflineMermaidSvg(artifact.content)}</div></body></html>`;
+    return `<!doctype html><html lang="en"><head>${baseHead}</head><body><div class="stage">${renderOfflineMermaidSvg(artifact.content, colors)}</div></body></html>`;
   }
 
   // Markdown preview

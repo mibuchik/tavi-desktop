@@ -14,7 +14,6 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: npm
-      url: https://www.npmjs.com/package/xall-desktop
     permissions:
       contents: read
       id-token: write
@@ -26,6 +25,6 @@ jobs:
           registry-url: "https://registry.npmjs.org"
       - name: Prepare npm-launcher package
         run: cp LICENSE npm-launcher/LICENSE
-      - name: Publish xall-desktop to npm with provenance
+      - name: Publish tavi-desktop to npm with provenance
         working-directory: npm-launcher
         run: npm publish --access public --provenance

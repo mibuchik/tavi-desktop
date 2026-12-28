@@ -1,3 +1,4 @@
+import { defaultCodeModelSpec, localModelId, validatedCodeModel } from "../src/lib/modelSelection";
 import { randomUUID } from "node:crypto";
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
@@ -16,7 +17,9 @@ import type {
   WorkspaceArtifactEntry,
 } from "../src/lib/types";
 
-import { resolveInstallBaseDir } from "./skillStore";
+import { resolveInstallBaseDir, currentSkillsRepo } from "./skillStore";
+import { cliLaunchModel } from "./cliConfig";
+import { resolveTaviBin } from "./profilePaths";
 import { canonicalWorkspace, containedPath, lstatIfPresent, openContainedFile, relativeWithin } from "./workspacePolicy";
 
 const execFileAsync = promisify(execFile);
@@ -604,7 +607,7 @@ export class WorkspaceSnapshotTracker {
       if (rec.baseline.has(cleanRel)) {
         fs.mkdirSync(path.dirname(destination), { recursive: true });
         containedPath(abs, destination, { type: "file", allowMissing: true });
-        const temp = path.join(path.dirname(destination), `.xall-restore-${randomUUID()}`);
+        const temp = path.join(path.dirname(destination), `.tavi-restore-${randomUUID()}`);
         try {
           fs.writeFileSync(temp, rec.baseline.get(cleanRel)!, { encoding: "utf-8", flag: "wx", mode: lstatIfPresent(destination)?.mode });
           fs.renameSync(temp, destination);
@@ -874,27 +877,11 @@ export async function initWorkspaceGit(
 }
 
 const CODE_SUBAGENT_PROMPT_HEADER = [
-  "[XaLL Orchestration Guide]",
+  "[Tavi Code Orchestration Guide]",
   "- For independent research, parallel edits, or isolated verification, call the `subagent` tool (`agent`, `description`, `prompt`, optional `sessionID` for follow-ups).",
   "- New child sessions start fresh: pass complete context and non-overlapping file scopes; never sleep/poll waiting for a subagent — continue non-overlapping work or report launch and await `<subagent>` completion.",
   "- When a task matches an available skill, load its instructions first with the `skill` tool (`id`).",
 ].join("\n");
-
-export function resolveXallBin(): string {
-  if (process.env.XALL_BIN) return process.env.XALL_BIN;
-  if (IS_WIN) {
-    const candidates = [
-      path.join(os.homedir(), ".local", "bin", "xall.exe"),
-      process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "xall-code", "xall.exe") : "",
-      process.env.APPDATA ? path.join(process.env.APPDATA, "npm", "xall.cmd") : "",
-    ].filter(Boolean);
-    for (const c of candidates) {
-      if (fs.existsSync(c)) return c;
-    }
-    return candidates[0];
-  }
-  return path.join(os.homedir(), ".local", "bin", "xall");
-}
 
 export function stripAnsiOutput(text: string): string {
   return stripVTControlCharacters(text);
@@ -912,7 +899,7 @@ function summarizeToolInput(input?: Record<string, unknown>): string {
 }
 
 /**
- * Parse a single line emitted by `xall run --format json` (NDJSON) into
+ * Parse a single line emitted by `tavi run --format json` (NDJSON) into
  * structured CodeRunEvent(s), falling back cleanly to plain `stdout` for
  * any non-JSON lines.
  */
@@ -1049,38 +1036,20 @@ export function parseCodeRunJsonLine(rawLine: string, runId: string): CodeRunEve
   return [];
 }
 
-/**
- * Normalize XaLL Code CLI model specs so local xall-turbo/ollama IDs always
- * include a tag (e.g. `:latest`) and legacy `xall/` prefixes map to `xall-turbo/`.
- */
+// Normalize saved model specs before matching the active CLI provider.
 export function normalizeCodeModelSpec(spec: string): string {
-  const trimmed = spec.trim();
-  if (!trimmed) return "xall-turbo/xallmi-lem:latest";
-  if (trimmed === "xallmi-lem" || trimmed === "xall-auto" || trimmed === "xall/xall-auto") {
-    return "xall-turbo/xallmi-lem:latest";
-  }
-  if (trimmed === "xallmi-hom") {
-    return "xall-turbo/xallmi-hom:latest";
-  }
-  if (trimmed === "xallbi-ion") {
-    return "xall-turbo/xallbi-ion:latest";
-  }
-  if (trimmed === "xallbi-com") {
-    return "xall-turbo/xallbi-com:latest";
-  }
-  if (trimmed === "xallbi-nam") {
-    return "xall-turbo/xallbi-nam:latest";
-  }
-
-  let normalized = trimmed.startsWith("xall/")
-    ? `xall-turbo/${trimmed.slice("xall/".length)}`
-    : trimmed;
+  const trimmed = validatedCodeModel(spec.trim());
+  const id = localModelId(trimmed);
+  if (id === "xall-auto") return defaultCodeModelSpec(id);
+  let normalized = id && !trimmed.includes("/")
+    ? `tavi-turbo/${id}${trimmed.slice(trimmed.search(/[:#]|$/))}`
+    : trimmed.replace(/^(tavi|xall)\//, "$1-turbo/");
 
   const slashIdx = normalized.indexOf("/");
   if (slashIdx > 0) {
     const provider = normalized.slice(0, slashIdx);
     const modelPart = normalized.slice(slashIdx + 1);
-    if (provider === "xall-turbo" || provider === "ollama") {
+    if (provider === "tavi-turbo" || provider === "xall-turbo" || provider === "ollama") {
       const hashIdx = modelPart.indexOf("#");
       const baseName = hashIdx >= 0 ? modelPart.slice(0, hashIdx) : modelPart;
       const suffix = hashIdx >= 0 ? modelPart.slice(hashIdx) : "";
@@ -1154,19 +1123,19 @@ export class CodeAgentRunner {
       extraEnv,
       onEvent,
     } = params;
-    const bin = resolveXallBin();
+    const bin = resolveTaviBin();
     if (!fs.existsSync(bin)) {
       onEvent({
         runId,
         type: "error",
-        chunk: `XaLL Code CLI binary not found at ${bin}. Set XALL_BIN or install xall-code.`,
+        chunk: `Tavi Code CLI binary not found at ${bin}. Install Tavi Code or set TAVI_BIN.`,
       });
       return;
     }
 
     const cwd = canonicalWorkspace(dir);
     if (cwd !== path.resolve(dir)) throw new Error("Workspace root changed");
-    const resolvedModelSpec = normalizeCodeModelSpec(modelSpec);
+    const resolvedModelSpec = cliLaunchModel(normalizeCodeModelSpec(modelSpec));
     const cleanSessionId = sessionId?.trim() || "";
 
     const args = [
@@ -1208,7 +1177,8 @@ export class CodeAgentRunner {
 
     const proc = spawn(bin, args, {
       cwd,
-      env: codeAgentEnvironment(cwd, extraEnv),
+      // Desktop owns the reviewed plugin snapshot. Do not inherit a separate CLI marketplace.
+      env: codeAgentEnvironment(cwd, { ...extraEnv, TAVI_DISABLE_MARKETPLACE: "1", XALL_DISABLE_MARKETPLACE: "1" }),
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.active.set(runId, proc);
@@ -1490,7 +1460,8 @@ function scanSkillsDirectory(baseDir: string, source: "global" | "repo"): SkillE
       const parsed = parseSkillFrontmatter(raw, child.name);
       let installedVersion: string | undefined;
       let installedRepo: string | undefined;
-      const metaPath = path.join(skillDir, ".xall-store.json");
+      const current = path.join(skillDir, ".tavi-store.json");
+      const metaPath = fs.existsSync(current) ? current : path.join(skillDir, ".xall-store.json");
       if (fs.existsSync(metaPath)) {
         try {
           containedPath(baseDir, metaPath, { type: "file" });
@@ -1499,7 +1470,7 @@ function scanSkillsDirectory(baseDir: string, source: "global" | "repo"): SkillE
             repo?: string;
           };
           installedVersion = meta.version;
-          installedRepo = meta.repo;
+          installedRepo = meta.repo && currentSkillsRepo(meta.repo);
         } catch {
           // ignore invalid metadata
         }
@@ -1540,7 +1511,7 @@ export function readSkillContent(
   globalSkillsDir?: string,
 ): { content: string; skill: SkillEntry } | null {
   const found = listInstalledSkills(workspaceDir, globalSkillsDir).find((s) => s.id === skillId || s.name === skillId);
-  if (!found) return null;
+  if (!found || found.source === "plugin") return null;
   try {
     const root = resolveInstallBaseDir(found.source, workspaceDir, globalSkillsDir);
     containedPath(root, found.filePath, { type: "file" });
@@ -1560,12 +1531,12 @@ export async function runSubagentOnce(params: {
   timeoutMs?: number;
   signal?: AbortSignal;
 }): Promise<{ ok: boolean; exitCode: number; output: string }> {
-  const bin = resolveXallBin();
+  const bin = resolveTaviBin();
   if (!fs.existsSync(bin)) {
     return {
       ok: false,
       exitCode: 127,
-      output: `XaLL Code CLI binary not found at ${bin}. Set XALL_BIN or install xall-code.`,
+      output: `Tavi Code CLI binary not found at ${bin}. Install Tavi Code or set TAVI_BIN.`,
     };
   }
   const cwd = canonicalWorkspace(params.dir);
@@ -1581,14 +1552,14 @@ export async function runSubagentOnce(params: {
     effort,
     ...(params.worktree ? ["--worktree"] : []),
     "-m",
-    normalizeCodeModelSpec(params.modelSpec),
+    cliLaunchModel(normalizeCodeModelSpec(params.modelSpec)),
     ...codeAgentPromptArgs(params.prompt),
   ];
 
   return await new Promise((resolve) => {
     const proc = spawn(bin, args, {
       cwd,
-      env: codeAgentEnvironment(cwd),
+      env: codeAgentEnvironment(cwd, { TAVI_DISABLE_MARKETPLACE: "1", XALL_DISABLE_MARKETPLACE: "1" }),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";

@@ -15,7 +15,7 @@ afterEach(() => {
 
 describe("McpHost stdio JSON-RPC lifecycle", () => {
   it("spawns a stdio MCP server, discovers tools, and invokes tools/call", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xall-mcp-test-"));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tavi-mcp-test-"));
     tmpDirs.push(dir);
 
     const mockServerPath = path.join(dir, "mock-mcp.mjs");
@@ -66,9 +66,9 @@ rl.on("line", (line) => {
       expect(statuses[0].tools).toHaveLength(1);
       expect(statuses[0].tools[0].fullName).toBe("mcp__demo__echo_upper");
 
-      const callRes = await host.callToolByFullName("mcp__demo__echo_upper", { text: "xall desktop" });
+      const callRes = await host.callToolByFullName("mcp__demo__echo_upper", { text: "tavi desktop" });
       expect(callRes.isError).toBe(false);
-      expect(callRes.text).toBe("ECHO:XALL DESKTOP");
+      expect(callRes.text).toBe("ECHO:TAVI DESKTOP");
     } finally {
       host.shutdown();
     }

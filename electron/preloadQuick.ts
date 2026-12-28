@@ -7,4 +7,4 @@ const bridge: QuickEntryBridge = {
   getAppearance: () => ipcRenderer.invoke("quick:appearance"),
 };
 
-contextBridge.exposeInMainWorld("xallQuick", bridge);
+contextBridge.exposeInMainWorld("taviQuick", bridge);

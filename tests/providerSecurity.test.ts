@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { XaLLApiClient } from "../electron/apiClient";
+import { TaviApiClient } from "../electron/apiClient";
 import { normalizeEndpoint, normalizeProviderEndpoint } from "../electron/endpoints";
 import { ProviderSecretsStore } from "../electron/providerSecrets";
 import { DesktopStore, defaultSettings } from "../electron/store";
@@ -25,7 +25,7 @@ it("does not dispatch a saved key to a different origin or protocol", async () =
   const file = path.join(fixture, "keys.json");
   const keys = new ProviderSecretsStore(file, null);
   keys.setKey(approved.id, "saved-key", approved);
-  const client = new XaLLApiClient(new ProviderSecretsStore(file, null));
+  const client = new TaviApiClient(new ProviderSecretsStore(file, null));
   const request = vi.fn(async () => Response.json({ data: [] }));
   vi.stubGlobal("fetch", request);
   expect((await client.testExternalProvider({ ...approved, baseUrl: "https://other.example.test" }, approved)).ok).toBe(false);
@@ -44,7 +44,7 @@ it("requires explicit binding for a legacy key and only exports the selected bou
   const other = { ...approved, id: "ext_other", baseUrl: "https://other.example.test" };
   keys.setKey(other.id, "other-key", other);
   const providers: ExternalApiProvider[] = [approved, other].map((record) => ({ ...record, name: record.id, models: ["test"], enabled: true, hasKey: true, createdAt: 0, updatedAt: 0 }));
-  expect(keys.buildCodeEnvOverrides(providers, "ext_example/test")).toEqual({ XALL_EXT_KEY_EXAMPLE: "saved-key" });
+  expect(keys.buildCodeEnvOverrides(providers, "ext_example/test")).toEqual({ TAVI_EXT_KEY_EXAMPLE: "saved-key" });
   expect(keys.buildCodeEnvOverrides(providers, "xall-turbo/xallmi-lem:latest")).toEqual({});
 });
 
@@ -53,7 +53,7 @@ it("sets redirect:error for the gateway and all provider test protocols", async 
   fs.writeFileSync(pathToKey, "fixture-gateway-key");
   const request = vi.fn(async () => Response.json({ data: [] }));
   vi.stubGlobal("fetch", request);
-  const client = new XaLLApiClient();
+  const client = new TaviApiClient();
   await client.checkHealth({ ...defaultSettings(), keyPath: pathToKey });
   expect(request).toHaveBeenCalledWith("http://127.0.0.1:8787/v1/status", expect.objectContaining({ redirect: "error" }));
   for (const protocol of ["openai-compatible", "anthropic", "gemini"] as const) {
@@ -64,7 +64,7 @@ it("sets redirect:error for the gateway and all provider test protocols", async 
 });
 
 it("redacts a reflected credential from API errors", async () => {
-  const client = new XaLLApiClient();
+  const client = new TaviApiClient();
   vi.stubGlobal("fetch", vi.fn(async () => new Response("Server returned sample-key", { status: 401 })));
   const result = await client.testExternalProvider({ ...approved, id: undefined, apiKey: "sample-key" });
   expect(result.ok).toBe(false);

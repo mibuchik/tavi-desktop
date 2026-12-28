@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
+import { globalInstructionsPath } from "./profilePaths";
 import path from "node:path";
 import type { WorkspaceInstructionsSnapshot } from "../src/lib/types";
 import { containedPath, lstatIfPresent, openContainedFile } from "./workspacePolicy";
@@ -10,12 +10,7 @@ const MAX_GLOBAL_INSTRUCTIONS_BYTES = 32 * 1024;
 
 export function resolveGlobalInstructionsPath(overridePath?: string): string {
   if (overridePath) return path.resolve(overridePath);
-  if (process.platform === "win32") {
-    const base = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
-    return path.join(base, "xall", "AGENTS.md");
-  }
-  const xdg = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
-  return path.join(xdg, "xall", "AGENTS.md");
+  return globalInstructionsPath();
 }
 
 function readRegularUtf8File(filePath: string, maxBytes: number): { exists: boolean; content: string } {
@@ -96,7 +91,7 @@ export function readWorkspaceInstructions(
 function atomicWriteUtf8(targetPath: string, content: string, mode?: number): void {
   const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true });
-  const temp = path.join(dir, `.xall-agents-${randomUUID()}.tmp`);
+  const temp = path.join(dir, `.tavi-agents-${randomUUID()}.tmp`);
   try {
     fs.writeFileSync(temp, content, { encoding: "utf-8", flag: "wx", mode });
     fs.renameSync(temp, targetPath);
@@ -304,7 +299,7 @@ export function generateInitialAgentsMd(dir: string): string {
     `# AGENTS.md — ${detectedName}`,
     "",
     "## Project Overview",
-    detectedDesc || `Workspace \`${detectedName}\` managed with XaLL Desktop.`,
+    detectedDesc || `Workspace \`${detectedName}\` managed with Tavi Desktop.`,
     stacks.length > 0 ? `- **Detected stack:** ${stacks.join("; ")}` : "- **Detected stack:** General workspace",
     keyFiles.length > 0 ? `- **Key manifests:** ${keyFiles.map((f) => `\`${f}\``).join(", ")}` : "",
     "",

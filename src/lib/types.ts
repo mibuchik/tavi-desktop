@@ -134,6 +134,7 @@ export interface McpToolDef {
 
 export interface McpServerStatus {
   name: string;
+  pluginId?: string;
   command: string;
   args: string[];
   disabled: boolean;
@@ -192,6 +193,7 @@ export interface AppSettings {
   workspaceDir: string;
   recentWorkspaces: string[];
   theme: AppTheme;
+  reduceMotion?: boolean;
   language: AppLanguage;
   skillsRegistryRepo?: string;
   skillsRegistryBranch?: string;
@@ -263,12 +265,20 @@ export interface ModelCatalogItem {
   downloadUrl: string;
   sizeBytes: number;
   sha256: string;
+  // A 1 KiB GGUF header sample distinguishes equal-length local releases.
+  releaseInfo?: {
+    headerOffset: number;
+    headerSha256: string;
+    previousHeaderSha256: string;
+    previousSha256: string;
+    previousSizeBytes: number;
+  };
   contextLabel: string;
   speedLabel: string;
   minVramGb: number;
   minRamGb: number;
   llamaCmd: string;
-  ollamaCmd: string;
+  ollamaCmd?: string;
 }
 
 export interface ModelDownloadProgress {
@@ -284,6 +294,7 @@ export interface ModelDownloadProgress {
 
 export interface ModelItemStatus extends ModelCatalogItem {
   installed: boolean;
+  previousRelease?: boolean;
   localPath?: string;
   localSizeBytes: number;
   partialBytes: number;
@@ -482,7 +493,7 @@ export interface CodeSession {
   id: string;
   title: string;
   workspaceDir: string;
-  xallSessionId?: string;
+  cliSessionId?: string;
   modelSpec: string;
   effort: EffortLevel;
   megaThink: boolean;
@@ -536,7 +547,7 @@ export interface SkillEntry {
   id: string;
   name: string;
   description: string;
-  source: "global" | "repo";
+  source: SkillInstallScope | "plugin";
   filePath: string;
   installedVersion?: string;
   installedRepo?: string;
@@ -587,7 +598,8 @@ export interface InitialStatePayload {
   initialPrompt?: string;
 }
 
-export interface XaLLDesktopBridge {
+export interface TaviDesktopBridge {
+  plugins: import("./plugins").PluginBridge;
   getInitialState(): Promise<InitialStatePayload>;
   getApiHealth(): Promise<ApiHealth>;
   saveSettings(patch: Partial<AppSettings>): Promise<AppSettings>;
@@ -644,7 +656,7 @@ export interface XaLLDesktopBridge {
         CodeSession,
         | "title"
         | "workspaceDir"
-        | "xallSessionId"
+        | "cliSessionId"
         | "modelSpec"
         | "effort"
         | "megaThink"
@@ -760,7 +772,7 @@ export interface XaLLDesktopBridge {
 }
 
 export type QuickPrompt = { prompt: string; model: string; effort: EffortLevel };
-export type QuickAppearance = Pick<AppSettings, "theme" | "language" | "defaultModel" | "defaultEffort">;
+export type QuickAppearance = Pick<AppSettings, "theme" | "reduceMotion" | "language" | "defaultModel" | "defaultEffort">;
 
 export interface QuickEntryBridge {
   submit(payload: QuickPrompt): Promise<void>;
@@ -770,7 +782,7 @@ export interface QuickEntryBridge {
 
 declare global {
   interface Window {
-    xallDesktop?: XaLLDesktopBridge;
-    xallQuick?: QuickEntryBridge;
+    taviDesktop?: TaviDesktopBridge;
+    taviQuick?: QuickEntryBridge;
   }
 }

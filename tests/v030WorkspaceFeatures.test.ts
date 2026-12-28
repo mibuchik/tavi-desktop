@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { AutomationScheduler } from "../electron/automations";
 import { CheckpointManager } from "../electron/checkpoints";
 import { inspectWorkspaceGit, isSafeGitBranchRef, parseCodeRunJsonLine } from "../electron/codeRunner";
-import { syncLocalGatewayToXallConfig } from "../electron/providerSecrets";
+import { syncLocalGatewayToCliConfig } from "../electron/providerSecrets";
 import {
   formatHomeFullAutoApprovalDetail,
   isHomeDir,
@@ -42,10 +42,10 @@ function runGitSync(cwd: string, args: string[]): string {
     encoding: "utf-8",
     env: {
       ...process.env,
-      GIT_AUTHOR_NAME: "XaLL Test",
-      GIT_AUTHOR_EMAIL: "test@xall.local",
-      GIT_COMMITTER_NAME: "XaLL Test",
-      GIT_COMMITTER_EMAIL: "test@xall.local",
+      GIT_AUTHOR_NAME: "Tavi Test",
+      GIT_AUTHOR_EMAIL: "test@tavi.test",
+      GIT_COMMITTER_NAME: "Tavi Test",
+      GIT_COMMITTER_EMAIL: "test@tavi.test",
     },
   }).trim();
 }
@@ -63,15 +63,15 @@ afterEach(() => {
 
 describe("v0.3.0 Workspace Memory (AGENTS.md + /init)", () => {
   it("generates an accurate AGENTS.md draft from repository manifests and saves repo + global files", () => {
-    const repoDir = makeTempDir("xall-agents-repo-");
-    const globalFile = path.join(makeTempDir("xall-agents-global-"), "AGENTS.md");
+    const repoDir = makeTempDir("tavi-agents-repo-");
+    const globalFile = path.join(makeTempDir("tavi-agents-global-"), "AGENTS.md");
 
     fs.mkdirSync(path.join(repoDir, "src"), { recursive: true });
     fs.mkdirSync(path.join(repoDir, "tests"), { recursive: true });
     fs.writeFileSync(
       path.join(repoDir, "package.json"),
       JSON.stringify({
-        name: "sample-xall-app",
+        name: "sample-tavi-app",
         description: "Sample local TypeScript service.",
         scripts: {
           build: "vite build",
@@ -88,7 +88,7 @@ describe("v0.3.0 Workspace Memory (AGENTS.md + /init)", () => {
     fs.writeFileSync(path.join(repoDir, "bun.lock"), "");
 
     const draft = generateInitialAgentsMd(repoDir);
-    expect(draft).toContain("# AGENTS.md — sample-xall-app");
+    expect(draft).toContain("# AGENTS.md — sample-tavi-app");
     expect(draft).toContain("TypeScript");
     expect(draft).toContain("bun run typecheck");
     expect(draft).toContain("bun run test");
@@ -97,12 +97,12 @@ describe("v0.3.0 Workspace Memory (AGENTS.md + /init)", () => {
     const savedRepo = saveWorkspaceInstructions(repoDir, draft, "repo", globalFile);
     expect(savedRepo.repoExists).toBe(true);
     expect(savedRepo.globalExists).toBe(false);
-    expect(savedRepo.combined).toContain("sample-xall-app");
+    expect(savedRepo.combined).toContain("sample-tavi-app");
 
     const savedGlobal = saveWorkspaceInstructions(repoDir, "Global rule: always run tests.", "global", globalFile);
     expect(savedGlobal.globalExists).toBe(true);
     expect(savedGlobal.combined).toContain("Global rule: always run tests.");
-    expect(savedGlobal.combined).toContain("sample-xall-app");
+    expect(savedGlobal.combined).toContain("sample-tavi-app");
 
     const reloaded = readWorkspaceInstructions(repoDir, globalFile);
     expect(reloaded.repoContent).toBe(draft);
@@ -110,7 +110,7 @@ describe("v0.3.0 Workspace Memory (AGENTS.md + /init)", () => {
   });
 
   it("rejects oversized AGENTS.md payloads above 64 KB", () => {
-    const repoDir = makeTempDir("xall-agents-big-");
+    const repoDir = makeTempDir("tavi-agents-big-");
     const oversized = "x".repeat(70 * 1024);
     expect(() => saveWorkspaceInstructions(repoDir, oversized, "repo")).toThrow(/exceeds maximum size/i);
   });
@@ -164,10 +164,10 @@ describe("v0.3.0 Permission Policy & Home Directory Protection", () => {
 
     expect(isSensitiveHomePath(fakeHome, ".ssh/id_ed25519", fakeHome)).toBe(true);
     expect(isSensitiveHomePath(fakeHome, ".gnupg/secring.gpg", fakeHome)).toBe(true);
-    expect(isSensitiveHomePath(fakeHome, ".config/xall-api/personal.key", fakeHome)).toBe(true);
+    expect(isSensitiveHomePath(fakeHome, ".config/tavi-api/personal.key", fakeHome)).toBe(true);
     expect(isSensitiveHomePath(fakeHome, ".npmrc", fakeHome)).toBe(true);
     expect(isSensitiveHomePath(fakeHome, ".cache/huggingface/token", fakeHome)).toBe(true);
-    expect(isSensitiveHomePath(fakeHome, ".local/share/xall-desktop/state.json", fakeHome)).toBe(true);
+    expect(isSensitiveHomePath(fakeHome, ".local/share/tavi-desktop/state.json", fakeHome)).toBe(true);
     expect(isSensitiveHomePath(fakeHome, "projects/my-app/index.ts", fakeHome)).toBe(false);
     expect(isSensitiveHomePath("/home/tester/projects/my-app", ".env", fakeHome)).toBe(false);
   });
@@ -175,7 +175,7 @@ describe("v0.3.0 Permission Policy & Home Directory Protection", () => {
 
 describe("v0.3.0 Checkpoints & /undo Rollback", () => {
   it("captures and accurately rolls back tracked, dirty, deleted, and newly created files in a Git repo", async () => {
-    const repoDir = makeTempDir("xall-ckpt-git-");
+    const repoDir = makeTempDir("tavi-ckpt-git-");
     runGitSync(repoDir, ["init", "-b", "main"]);
     fs.writeFileSync(path.join(repoDir, "clean.txt"), "initial-clean\n");
     fs.writeFileSync(path.join(repoDir, "dirty.txt"), "committed-dirty\n");
@@ -212,7 +212,7 @@ describe("v0.3.0 Checkpoints & /undo Rollback", () => {
   });
 
   it("refuses silent rollback if Git HEAD moved with new commits after checkpoint", async () => {
-    const repoDir = makeTempDir("xall-ckpt-head-");
+    const repoDir = makeTempDir("tavi-ckpt-head-");
     runGitSync(repoDir, ["init", "-b", "main"]);
     fs.writeFileSync(path.join(repoDir, "a.txt"), "v1\n");
     runGitSync(repoDir, ["add", "."]);
@@ -231,7 +231,7 @@ describe("v0.3.0 Checkpoints & /undo Rollback", () => {
   });
 
   it("captures and rolls back files in a non-Git workspace directory", async () => {
-    const dir = makeTempDir("xall-ckpt-nogit-");
+    const dir = makeTempDir("tavi-ckpt-nogit-");
     fs.writeFileSync(path.join(dir, "app.ts"), "export const v = 1;\n");
     fs.writeFileSync(path.join(dir, "remove.ts"), "keep\n");
 
@@ -254,15 +254,15 @@ describe("v0.3.0 Checkpoints & /undo Rollback", () => {
 describe("v0.3.0 Real /compact, Context Budget & Base-Branch Diff + Inline Comments", () => {
   it("computes context limits, formats tokens, and compacts chat history in DesktopStore", () => {
     expect(getModelContextLimit("xallbi-ion")).toBe(1_048_576);
-    expect(getModelContextLimit("xallbi-com")).toBe(524_288);
+    expect(getModelContextLimit("xallbi-nam")).toBe(1_048_576);
     expect(getModelContextLimit("xallmi-lem")).toBe(524_288);
-    expect(getModelContextLimit("xallmi-hom")).toBe(262_144);
+    expect(getModelContextLimit("xall-auto")).toBe(524_288);
     expect(formatCompactTokens(524_288)).toBe("512K");
     expect(formatCompactTokens(1_048_576)).toBe("1M");
 
-    const storePath = path.join(makeTempDir("xall-store-"), "state.json");
+    const storePath = path.join(makeTempDir("tavi-store-"), "state.json");
     const store = new DesktopStore(storePath);
-    const thread = store.createThread({ model: "xallmi-hom" });
+    const thread = store.createThread({ model: "xallmi-lem" });
     for (let i = 0; i < 6; i++) {
       store.appendMessage(thread.id, {
         id: `m_u_${i}`,
@@ -279,7 +279,7 @@ describe("v0.3.0 Real /compact, Context Budget & Base-Branch Diff + Inline Comme
     }
 
     const beforeMessages = store.getThread(thread.id)!.messages;
-    const beforeUsage = computeThreadContextUsage(beforeMessages, "xallmi-hom");
+    const beforeUsage = computeThreadContextUsage(beforeMessages, "xallmi-lem");
     expect(beforeUsage.usedTokens).toBeGreaterThan(500);
 
     const compacted = store.compactThread(thread.id, "### Compacted Summary\n- Key decisions preserved.", 4);
@@ -302,7 +302,7 @@ describe("v0.3.0 Real /compact, Context Budget & Base-Branch Diff + Inline Comme
     expect(isSafeGitBranchRef("main@{1}")).toBe(false);
     expect(isSafeGitBranchRef("refs/heads/main.lock")).toBe(false);
 
-    const repoDir = makeTempDir("xall-base-diff-");
+    const repoDir = makeTempDir("tavi-base-diff-");
     runGitSync(repoDir, ["init", "-b", "main"]);
     fs.writeFileSync(path.join(repoDir, "math.ts"), "export const a = 1;\n");
     runGitSync(repoDir, ["add", "."]);
@@ -349,7 +349,7 @@ describe("v0.3.0 Real /compact, Context Budget & Base-Branch Diff + Inline Comme
 
 describe("v0.3.0 Local Automations & Slash Commands", () => {
   it("persists automations, triggers due rules, records logs, and shuts down cleanly", async () => {
-    const storePath = path.join(makeTempDir("xall-auto-store-"), "state.json");
+    const storePath = path.join(makeTempDir("tavi-auto-store-"), "state.json");
     const store = new DesktopStore(storePath);
     const rule = store.upsertAutomation({
       name: "Test Check",
@@ -396,21 +396,21 @@ describe("v0.3.0 Local Automations & Slash Commands", () => {
     expect(names).toContain("/compact");
   });
 
-  it("parses CLI retry JSON events visibly and syncs xall-turbo to unified xall-api gateway", () => {
+  it("parses CLI retry JSON events visibly and syncs xall-turbo to unified tavi-api gateway", () => {
     const retryLine = JSON.stringify({
       type: "retry",
       attempt: 2,
-      error: { status: 500, message: "model name=xallbi-com failed to load" },
+      error: { status: 500, message: "model name=xallbi-ion failed to load" },
     });
     const events = parseCodeRunJsonLine(retryLine, "run_test");
     expect(events).toHaveLength(1);
     expect(events[0].type).toBe("stderr");
     expect(events[0].chunk).toContain("[retry #2]");
     expect(events[0].chunk).toContain("HTTP 500");
-    expect(events[0].chunk).toContain("xallbi-com");
+    expect(events[0].chunk).toContain("xallbi-ion");
 
-    const cfgDir = makeTempDir("xall-cli-cfg-");
-    const cfgPath = path.join(cfgDir, "xall.json");
+    const cfgDir = makeTempDir("tavi-cli-cfg-");
+    const cfgPath = path.join(cfgDir, "tavi.json");
     fs.writeFileSync(
       cfgPath,
       JSON.stringify({
@@ -429,9 +429,9 @@ describe("v0.3.0 Local Automations & Slash Commands", () => {
       }),
     );
 
-    const changed = syncLocalGatewayToXallConfig(
+    const changed = syncLocalGatewayToCliConfig(
       "http://127.0.0.1:8787",
-      "/home/tester/.config/xall-api/personal.key",
+      "/fixtures/.config/tavi-api/personal.key",
       cfgPath,
     );
     expect(changed).toBe(true);
@@ -444,7 +444,7 @@ describe("v0.3.0 Local Automations & Slash Commands", () => {
       };
     };
     expect(updated.providers["xall-turbo"].settings.baseURL).toBe("http://127.0.0.1:8787/v1");
-    expect(updated.providers["xall-turbo"].settings.apiKey).toBe("{file:/home/tester/.config/xall-api/personal.key}");
+    expect(updated.providers["xall-turbo"].settings.apiKey).toBe("{file:/fixtures/.config/tavi-api/personal.key}");
     expect(updated.providers["xall-turbo"].models["xallmi-lem:latest"].limit.context).toBe(524288);
     expect(updated.providers["xall-turbo"].models["xallbi-ion:latest"].limit.context).toBe(1048576);
     expect(
@@ -453,9 +453,9 @@ describe("v0.3.0 Local Automations & Slash Commands", () => {
 
     // Idempotent second call makes no unnecessary rewrite
     expect(
-      syncLocalGatewayToXallConfig(
+      syncLocalGatewayToCliConfig(
         "http://127.0.0.1:8787",
-        "/home/tester/.config/xall-api/personal.key",
+        "/fixtures/.config/tavi-api/personal.key",
         cfgPath,
       ),
     ).toBe(false);

@@ -1,106 +1,13 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
+import { defaultModelsDir } from "./profilePaths";
+export { defaultModelsDir };
 import path from "node:path";
 import type { ModelCatalogItem, ModelDownloadProgress, ModelItemStatus } from "../src/lib/types";
 import type { NetworkAuditLog } from "./networkAudit";
 
-export const OFFICIAL_XALL_MODELS: readonly ModelCatalogItem[] = [
-  {
-    id: "xallbi-nam",
-    name: "XaLLbi NaM 73B",
-    family: "73B MoA · Flagship",
-    quantLabel: "XaLLPack Spine + 384 Experts (24.31 GB)",
-    hfRepo: "Xall-AI/XaLLbi-NaM-73B-GGUF",
-    filename: "xallbi-nam-73b.gguf",
-    downloadUrl: "https://huggingface.co/Xall-AI/XaLLbi-NaM-73B-GGUF/resolve/main/xallbi-nam-73b.gguf?download=true",
-    sizeBytes: 24_310_545_312,
-    sha256: "06447b55e344fd45a97b9d12c4aa38cc50535285f5cd1f9fd76c2addec769bdb",
-    contextLabel: "1M native",
-    speedLabel: "69–76 t/s (ClassLRU + UVA)",
-    minVramGb: 8,
-    minRamGb: 32,
-    llamaCmd: "./llama-server -m xallbi-nam-73b.gguf -c 1048576 -ngl 99 --moe-cache-mib 4096 --spec-type draft-mtp",
-    ollamaCmd: "npx xall-desktop",
-  },
-  {
-    id: "xallmi-hom",
-    name: "XaLLmi HoM",
-    family: "9B Dense · Compact",
-    quantLabel: "XaLLPack quality-4g (3.90 bpw, 0% 1–2 bit)",
-    hfRepo: "Xall-AI/XaLLmi-HoM-9B-GGUF",
-    filename: "xallmi-hom.gguf",
-    downloadUrl: "https://huggingface.co/Xall-AI/XaLLmi-HoM-9B-GGUF/resolve/main/xallmi-hom.gguf?download=true",
-    sizeBytes: 4_378_930_688,
-    sha256: "06146b4b4edc44cab9f37f23ccd3019ffea02600faf6badd1408e1fc5e5e663f",
-    contextLabel: "256K (64K on 6 GB)",
-    speedLabel: "54–60 t/s",
-    minVramGb: 6,
-    minRamGb: 16,
-    llamaCmd: "llama-server -m xallmi-hom.gguf -c 262144 -ngl 99 -fa on -ctk turbo3 -ctv turbo2",
-    ollamaCmd: "ollama run hf.co/Xall-AI/XaLLmi-HoM-9B-GGUF",
-  },
-  {
-    id: "xallmi-lem",
-    name: "XaLLmi LeM",
-    family: "9B Dense · Full",
-    quantLabel: "Q4_K_M (5.03 bpw, 0% 1–2 bit)",
-    hfRepo: "Xall-AI/XaLLmi-LeM-9B-GGUF",
-    filename: "xallmi-lem-Q4_K_M.gguf",
-    downloadUrl: "https://huggingface.co/Xall-AI/XaLLmi-LeM-9B-GGUF/resolve/main/xallmi-lem-Q4_K_M.gguf?download=true",
-    sizeBytes: 5_638_155_840,
-    sha256: "118261125b84e1094ffa96ca3e2711bcdd1d5a1a4b5f9854a3a019cf5e903126",
-    contextLabel: "512K (YaRN 2×)",
-    speedLabel: "51–53 t/s (12+ GB) · 16 t/s (8 GB)",
-    minVramGb: 8,
-    minRamGb: 16,
-    llamaCmd: "llama-server -m xallmi-lem-Q4_K_M.gguf -c 524288 --rope-scaling yarn --rope-scale 2 --yarn-orig-ctx 262144 --fit on --fit-ctx 524288 -fa on -ctk turbo3 -ctv turbo2",
-    ollamaCmd: "ollama run hf.co/Xall-AI/XaLLmi-LeM-9B-GGUF:Q4_K_M",
-  },
-  {
-    id: "xallbi-com",
-    name: "XaLLbi CoM",
-    family: "MoE 35B-A3B · Compact",
-    quantLabel: "R40-mixed (−39.1%, 2.76 bpw)",
-    hfRepo: "Xall-AI/XaLLbi-CoM-GGUF",
-    filename: "xallbi-com.gguf",
-    downloadUrl: "https://huggingface.co/Xall-AI/XaLLbi-CoM-GGUF/resolve/main/xallbi-com.gguf?download=true",
-    sizeBytes: 19_460_093_760,
-    sha256: "1634bf0f6671f0b571ac0a644dab9ad418661c6934ce18616e5dcebff4918a1c",
-    contextLabel: "512K / 1M",
-    speedLabel: "18–21 t/s (--cpu-moe)",
-    minVramGb: 8,
-    minRamGb: 24,
-    llamaCmd: "llama-server -m xallbi-com.gguf -c 524288 -ngl 16 --cpu-moe --fit off -fa on -ctk q4_0 -ctv q4_0",
-    ollamaCmd: "ollama run hf.co/Xall-AI/XaLLbi-CoM-GGUF",
-  },
-  {
-    id: "xallbi-ion",
-    name: "XaLLbi IoN",
-    family: "MoE 35B-A3B · Full",
-    quantLabel: "IQ4_XS (4.53 bpw, 0% 1–2 bit)",
-    hfRepo: "Xall-AI/XaLLbi-IoN-GGUF",
-    filename: "xallbi-ion-IQ4_XS.gguf",
-    downloadUrl: "https://huggingface.co/Xall-AI/XaLLbi-IoN-GGUF/resolve/main/xallbi-ion-IQ4_XS.gguf?download=true",
-    sizeBytes: 31_952_081_888,
-    sha256: "06f85e104c4e78a45efae82e36c42917c2c3a7aa227cfbe37eef904de8852804",
-    contextLabel: "1M native",
-    speedLabel: "15–20 t/s (--cpu-moe)",
-    minVramGb: 8,
-    minRamGb: 32,
-    llamaCmd: "llama-server -m xallbi-ion-IQ4_XS.gguf -c 1048576 -ngl 16 --cpu-moe --fit off -fa on -ctk q4_0 -ctv q4_0",
-    ollamaCmd: "ollama run hf.co/Xall-AI/XaLLbi-IoN-GGUF:IQ4_XS",
-  },
-];
-
-export function defaultModelsDir(): string {
-  if (process.platform === "win32") {
-    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
-    return path.join(localAppData, "XaLL", "models");
-  }
-  const xdg = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
-  return path.join(xdg, "xall", "models");
-}
+import { OFFICIAL_TAVI_MODELS } from "../src/lib/modelCatalog";
+export { OFFICIAL_TAVI_MODELS };
 
 export function isAllowedModelDownloadHost(hostname: string): boolean {
   const h = hostname.toLowerCase();
@@ -127,12 +34,12 @@ export async function sha256File(filePath: string): Promise<string> {
 }
 
 async function fetchWithSafeRedirects(
-  url: string,
+  item: ModelCatalogItem,
   headers: Record<string, string>,
   signal: AbortSignal,
   maxRedirects = 6,
 ): Promise<Response> {
-  let current = url;
+  let current = item.downloadUrl;
   for (let i = 0; i <= maxRedirects; i++) {
     const parsed = new URL(current);
     const isLocal = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
@@ -143,7 +50,15 @@ async function fetchWithSafeRedirects(
       throw new Error(`Blocked unexpected download redirect host: ${parsed.hostname}`);
     }
     const resp = await fetch(current, { headers, redirect: "manual", signal });
+    // Only the Hub LFS metadata carries the file digest. CDN ETags may describe other data.
+    const linked = resp.headers.get("x-linked-etag")?.replace(/^"|"$/g, "").toLowerCase();
+    if (parsed.hostname === "huggingface.co" && linked && /^[0-9a-f]{64}$/.test(linked) &&
+      linked !== item.sha256.toLowerCase()) {
+      await resp.body?.cancel();
+      throw new Error("The Hub points to another release. The local download was left unchanged.");
+    }
     if (resp.status >= 300 && resp.status < 400) {
+      await resp.body?.cancel();
       const loc = resp.headers.get("location");
       if (!loc) throw new Error(`Redirect (${resp.status}) missing Location header`);
       current = new URL(loc, current).toString();
@@ -154,6 +69,82 @@ async function fetchWithSafeRedirects(
   throw new Error("Too many redirects while downloading model");
 }
 
+// Legacy names are local aliases only. Always fetch from the current Hub URL.
+const previousFilenames = new Map([
+  ["thread-1-73b.gguf", "xallbi-nam-73b.gguf"],
+  ["dabl-1-IQ4_XS.gguf", "xallbi-ion-IQ4_XS.gguf"],
+  ["fimno-1-Q4_K_M.gguf", "xallmi-lem-Q4_K_M.gguf"],
+]);
+
+function regularFileSize(file: string) {
+  try {
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    return stat?.isFile() ? stat.size : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Identify local releases without hashing tens of GB every time the library opens.
+// This sample is only for version selection. A download must pass the full hash.
+function localRelease(file: string, item: ModelCatalogItem): "current" | "previous" | undefined {
+  const size = regularFileSize(file);
+  const info = item.releaseInfo;
+  if (size === undefined) return;
+  if (!info) return size === item.sizeBytes ? "current" : undefined;
+  if (size !== item.sizeBytes && size !== info.previousSizeBytes) return;
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(file, "r");
+    const sample = Buffer.alloc(1024);
+    const bytes = fs.readSync(fd, sample, 0, sample.length, info.headerOffset);
+    const hash = crypto.createHash("sha256").update(sample.subarray(0, bytes)).digest("hex");
+    if (size === item.sizeBytes && hash === info.headerSha256) return "current";
+    if (size === info.previousSizeBytes && hash === info.previousHeaderSha256) return "previous";
+  } catch {
+    // Leave unreadable files untouched.
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function modelPaths(dir: string, item: ModelCatalogItem) {
+  const standard = path.join(dir, item.filename);
+  const versioned = standard.replace(/\.gguf$/i, `-${item.sha256.slice(0, 12)}.gguf`);
+  const previous = previousFilenames.get(item.filename);
+  const paths = [standard, versioned];
+  if (previous) paths.push(path.join(dir, previous));
+  let currentPath: string | undefined;
+  let previousPath: string | undefined;
+  for (const file of paths) {
+    const release = localRelease(file, item);
+    if (release === "current") {
+      currentPath = file;
+      break;
+    }
+    if (release === "previous") previousPath ??= file;
+  }
+  // Unversioned partials cannot safely be associated with any release.
+  return {
+    installedPath: currentPath ?? previousPath,
+    previousRelease: !currentPath && !!previousPath,
+    finalPath: fs.existsSync(standard) ? versioned : standard,
+    partPath: `${standard}.${item.sha256}.part`,
+  };
+}
+
+async function installVerified(partPath: string, finalPath: string) {
+  // rename() can silently overwrite a local file that appeared during the transfer.
+  try {
+    await fs.promises.link(partPath, finalPath);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? "";
+    if (!["ENOTSUP", "EPERM", "ENOSYS", "EOPNOTSUPP"].includes(code)) throw err;
+    await fs.promises.copyFile(partPath, finalPath, fs.constants.COPYFILE_EXCL);
+  }
+  await fs.promises.unlink(partPath);
+}
+
 export class ModelDownloadManager {
   private activeControllers = new Map<string, AbortController>();
   private progressState = new Map<string, ModelDownloadProgress>();
@@ -161,7 +152,7 @@ export class ModelDownloadManager {
   private audit?: NetworkAuditLog;
 
   constructor(opts?: { catalog?: readonly ModelCatalogItem[]; audit?: NetworkAuditLog }) {
-    this.catalog = opts?.catalog ?? OFFICIAL_XALL_MODELS;
+    this.catalog = opts?.catalog ?? OFFICIAL_TAVI_MODELS;
     this.audit = opts?.audit;
   }
 
@@ -172,27 +163,16 @@ export class ModelDownloadManager {
   listStatuses(modelsDir: string): ModelItemStatus[] {
     const dir = modelsDir || defaultModelsDir();
     return this.catalog.map((item) => {
-      const finalPath = path.join(dir, item.filename);
-      const partPath = `${finalPath}.part`;
-      let installed = false;
-      let localSizeBytes = 0;
-      let partialBytes = 0;
-      try {
-        if (fs.existsSync(finalPath) && fs.lstatSync(finalPath).isFile()) {
-          installed = true;
-          localSizeBytes = fs.statSync(finalPath).size;
-        } else if (fs.existsSync(partPath) && fs.lstatSync(partPath).isFile()) {
-          partialBytes = fs.statSync(partPath).size;
-        }
-      } catch {
-        // ignore unreadable paths
-      }
+      const { installedPath, previousRelease, partPath } = modelPaths(dir, item);
+      const filename = installedPath ? path.basename(installedPath) : item.filename;
       return {
         ...item,
-        installed,
-        localPath: installed ? finalPath : undefined,
-        localSizeBytes,
-        partialBytes,
+        llamaCmd: item.llamaCmd.replace(item.filename, filename),
+        installed: !!installedPath,
+        previousRelease,
+        localPath: installedPath,
+        localSizeBytes: installedPath ? regularFileSize(installedPath) ?? 0 : 0,
+        partialBytes: installedPath && !previousRelease ? 0 : regularFileSize(partPath) ?? 0,
         activeProgress: this.progressState.get(item.id),
       };
     });
@@ -212,37 +192,23 @@ export class ModelDownloadManager {
 
     const dir = modelsDir || defaultModelsDir();
     fs.mkdirSync(dir, { recursive: true, mode: 0o755 });
-    const finalPath = path.join(dir, item.filename);
-    const partPath = `${finalPath}.part`;
+    const { installedPath, previousRelease, finalPath, partPath } = modelPaths(dir, item);
 
-    if (fs.existsSync(finalPath) && fs.lstatSync(finalPath).isFile() && fs.statSync(finalPath).size === item.sizeBytes) {
+    if (installedPath && !previousRelease) {
       const doneEv: ModelDownloadProgress = {
         modelId,
         status: "done",
         downloadedBytes: item.sizeBytes,
         totalBytes: item.sizeBytes,
         speedBps: 0,
-        localPath: finalPath,
+        localPath: installedPath,
       };
       this.progressState.set(modelId, doneEv);
       onProgress(doneEv);
       return doneEv;
     }
 
-    let resumeOffset = 0;
-    try {
-      if (fs.existsSync(partPath) && fs.lstatSync(partPath).isFile()) {
-        const st = fs.statSync(partPath);
-        if (st.size > 0 && st.size < item.sizeBytes) {
-          resumeOffset = st.size;
-        } else if (st.size >= item.sizeBytes) {
-          fs.unlinkSync(partPath);
-        }
-      }
-    } catch {
-      resumeOffset = 0;
-    }
-
+    const resumeOffset = regularFileSize(partPath) ?? 0;
     const ctrl = new AbortController();
     this.activeControllers.set(modelId, ctrl);
     const emit = (ev: ModelDownloadProgress) => {
@@ -259,63 +225,14 @@ export class ModelDownloadManager {
     });
 
     try {
-      const headers: Record<string, string> = { "User-Agent": "XaLL-Desktop/0.2.0" };
-      if (resumeOffset > 0) {
-        headers.Range = `bytes=${resumeOffset}-`;
+      if (fs.existsSync(finalPath)) throw new Error("The destination already exists. Select a different model folder.");
+      if (resumeOffset > item.sizeBytes) throw new Error("Partial download exceeds the expected model size");
+      if (resumeOffset < item.sizeBytes) {
+        await this.transfer(item, partPath, resumeOffset, ctrl.signal, emit);
       }
-      const resp = await fetchWithSafeRedirects(item.downloadUrl, headers, ctrl.signal);
-      this.audit?.record({ url: item.downloadUrl, method: "GET", status: resp.status, model: item.id, scope: "registry" });
-
-      if (!resp.ok && resp.status !== 206) {
-        throw new Error(`Download failed (HTTP ${resp.status})`);
-      }
-      if (!resp.body) {
-        throw new Error("Empty response body from model host");
-      }
-
-      const appending = resp.status === 206 && resumeOffset > 0;
-      let downloaded = appending ? resumeOffset : 0;
-      const contentLen = Number.parseInt(resp.headers.get("content-length") || "0", 10);
-      const totalBytes = contentLen > 0 ? downloaded + contentLen : item.sizeBytes;
-
-      const ws = fs.createWriteStream(partPath, { flags: appending ? "a" : "w" });
-      const reader = resp.body.getReader();
-      let lastEmitTs = Date.now();
-      let lastEmitBytes = downloaded;
-
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value || value.byteLength === 0) continue;
-          if (!ws.write(value)) {
-            await new Promise<void>((res, rej) => {
-              ws.once("drain", res);
-              ws.once("error", rej);
-            });
-          }
-          downloaded += value.byteLength;
-          const now = Date.now();
-          if (now - lastEmitTs >= 250) {
-            const dtSec = Math.max(0.05, (now - lastEmitTs) / 1000);
-            const speedBps = Math.round((downloaded - lastEmitBytes) / dtSec);
-            const etaSec = speedBps > 0 ? Math.max(0, Math.round((totalBytes - downloaded) / speedBps)) : undefined;
-            emit({
-              modelId,
-              status: "downloading",
-              downloadedBytes: downloaded,
-              totalBytes,
-              speedBps,
-              etaSec,
-            });
-            lastEmitTs = now;
-            lastEmitBytes = downloaded;
-          }
-        }
-      } finally {
-        await new Promise<void>((res) => ws.end(() => res()));
-      }
-
+      const downloaded = regularFileSize(partPath) ?? 0;
+      const totalBytes = item.sizeBytes;
+      ctrl.signal.throwIfAborted();
       emit({
         modelId,
         status: "verifying",
@@ -325,12 +242,13 @@ export class ModelDownloadManager {
       });
 
       const actualHash = await sha256File(partPath);
-      if (actualHash.toLowerCase() !== item.sha256.toLowerCase()) {
+      ctrl.signal.throwIfAborted();
+      if (downloaded !== item.sizeBytes || actualHash.toLowerCase() !== item.sha256.toLowerCase()) {
         fs.unlinkSync(partPath);
         throw new Error(`SHA-256 verification failed (expected ${item.sha256.slice(0, 12)}..., got ${actualHash.slice(0, 12)}...)`);
       }
 
-      fs.renameSync(partPath, finalPath);
+      await installVerified(partPath, finalPath);
       const doneEv: ModelDownloadProgress = {
         modelId,
         status: "done",
@@ -343,7 +261,7 @@ export class ModelDownloadManager {
       return doneEv;
     } catch (err) {
       if (ctrl.signal.aborted) {
-        const partSize = fs.existsSync(partPath) ? fs.statSync(partPath).size : resumeOffset;
+        const partSize = regularFileSize(partPath) ?? resumeOffset;
         const cancelEv: ModelDownloadProgress = {
           modelId,
           status: "cancelled",
@@ -358,7 +276,7 @@ export class ModelDownloadManager {
       const errEv: ModelDownloadProgress = {
         modelId,
         status: "error",
-        downloadedBytes: fs.existsSync(partPath) ? fs.statSync(partPath).size : 0,
+        downloadedBytes: regularFileSize(partPath) ?? 0,
         totalBytes: item.sizeBytes,
         speedBps: 0,
         error: message,
@@ -370,6 +288,65 @@ export class ModelDownloadManager {
     }
   }
 
+  private async transfer(
+    item: ModelCatalogItem,
+    partPath: string,
+    resumeOffset: number,
+    signal: AbortSignal,
+    emit: (ev: ModelDownloadProgress) => void,
+  ) {
+    const headers: Record<string, string> = { "User-Agent": "Tavi-Desktop" };
+    if (resumeOffset) headers.Range = `bytes=${resumeOffset}-`;
+    const resp = await fetchWithSafeRedirects(item, headers, signal);
+    this.audit?.record({ url: item.downloadUrl, method: "GET", status: resp.status, model: item.id, scope: "registry" });
+    if (resp.status !== 200 && resp.status !== 206) throw new Error(`Download failed (HTTP ${resp.status})`);
+    if (!resp.body) throw new Error("Empty response body from model host");
+    const reader = resp.body.getReader();
+    let file: fs.promises.FileHandle | undefined;
+    try {
+      const appending = resp.status === 206;
+      const range = `bytes ${resumeOffset}-${item.sizeBytes - 1}/${item.sizeBytes}`;
+      if (appending && resp.headers.get("content-range") !== range) {
+        throw new Error("The server returned a different range or model size");
+      }
+      const stat = fs.lstatSync(partPath, { throwIfNoEntry: false });
+      if ((resumeOffset && !stat) || (stat && (!stat.isFile() || stat.nlink !== 1 || stat.size !== resumeOffset))) {
+        throw new Error("The partial download changed on disk");
+      }
+      const flags = fs.constants.O_WRONLY | fs.constants.O_APPEND | (fs.constants.O_NOFOLLOW || 0);
+      file = await fs.promises.open(partPath, stat ? flags : "wx");
+      if (stat && !appending) await file.truncate(0);
+      let downloaded = appending ? resumeOffset : 0;
+      let lastEmitTs = Date.now();
+      let lastEmitBytes = downloaded;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value?.byteLength) continue;
+        if (downloaded + value.byteLength > item.sizeBytes) throw new Error("Response exceeds the expected model size");
+        await file.writeFile(value);
+        downloaded += value.byteLength;
+        const now = Date.now();
+        if (now - lastEmitTs >= 250) {
+          const speedBps = Math.round((downloaded - lastEmitBytes) * 1000 / (now - lastEmitTs));
+          emit({
+            modelId: item.id,
+            status: "downloading",
+            downloadedBytes: downloaded,
+            totalBytes: item.sizeBytes,
+            speedBps,
+            etaSec: speedBps > 0 ? Math.round((item.sizeBytes - downloaded) / speedBps) : undefined,
+          });
+          lastEmitTs = now;
+          lastEmitBytes = downloaded;
+        }
+      }
+    } finally {
+      await file?.close();
+      await reader.cancel().catch(() => {});
+    }
+  }
+
   cancelDownload(modelId: string): boolean {
     const ctrl = this.activeControllers.get(modelId);
     if (!ctrl) return false;
@@ -377,23 +354,23 @@ export class ModelDownloadManager {
     return true;
   }
 
-  deleteModel(modelId: string, modelsDir: string): boolean {
-    this.cancelDownload(modelId);
+  deleteModel(modelId: string, modelsDir: string, approvedPath?: string): boolean {
     const item = this.catalog.find((m) => m.id === modelId);
     if (!item) return false;
     const dir = modelsDir || defaultModelsDir();
-    const finalPath = path.join(dir, item.filename);
-    const partPath = `${finalPath}.part`;
+    const { installedPath, partPath } = modelPaths(dir, item);
+    // A second copy may appear while the confirmation dialog is open.
+    const target = installedPath ?? partPath;
+    if (approvedPath !== undefined && approvedPath !== target) return false;
+    this.cancelDownload(modelId);
     let removed = false;
-    for (const target of [finalPath, partPath]) {
-      try {
-        if (fs.existsSync(target) && fs.lstatSync(target).isFile()) {
-          fs.unlinkSync(target);
-          removed = true;
-        }
-      } catch {
-        // ignore
+    try {
+      if (regularFileSize(target) !== undefined) {
+        fs.unlinkSync(target);
+        removed = true;
       }
+    } catch {
+      // Leave files in place if removal was denied.
     }
     this.progressState.delete(modelId);
     return removed;

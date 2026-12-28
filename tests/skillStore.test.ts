@@ -29,8 +29,8 @@ function sha256(text: string): string {
 
 describe("skillStore security & installation", () => {
   it("validates repo specs, branches, skill IDs and blocks path traversal", () => {
-    expect(normalizeRepoSpec("mibuchik/xall-skills")).toBe("mibuchik/xall-skills");
-    expect(normalizeRepoSpec("https://github.com/mibuchik/xall-skills.git")).toBe("mibuchik/xall-skills");
+    expect(normalizeRepoSpec("mibuchik/tavi-skills")).toBe("mibuchik/tavi-skills");
+    expect(normalizeRepoSpec("https://github.com/mibuchik/tavi-skills.git")).toBe("mibuchik/tavi-skills");
     expect(() => normalizeRepoSpec("https://evil.example/foo/bar")).toThrow();
     expect(() => normalizeRepoSpec("../etc")).toThrow();
 
@@ -41,7 +41,7 @@ describe("skillStore security & installation", () => {
     expect(() => validateSkillId("../escape")).toThrow();
     expect(() => validateSkillId("Bad Upper")).toThrow();
 
-    const root = "/tmp/xall-skills-test";
+    const root = "/tmp/tavi-skills-test";
     expect(resolveSafeSubpath(root, "scripts/helper.sh")).toBe(path.join(root, "scripts/helper.sh"));
     expect(() => resolveSafeSubpath(root, "../outside.txt")).toThrow();
     expect(() => resolveSafeSubpath(root, "/etc/passwd")).toThrow();
@@ -49,15 +49,15 @@ describe("skillStore security & installation", () => {
   });
 
   it("downloads multi-file skills with SHA-256 verification, records metadata, and uninstalls cleanly", async () => {
-    const globalRoot = fs.mkdtempSync(path.join(os.tmpdir(), "xall-store-global-"));
+    const globalRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tavi-store-global-"));
     tmpDirs.push(globalRoot);
 
     const skillMd = "---\nname: skill-router\ndescription: Recommended router\n---\n# Skill Router\n";
     const helperTxt = "helper-data=1\n";
 
     const remoteMap: Record<string, string> = {
-      "https://raw.githubusercontent.com/mibuchik/xall-skills/main/skills/skill-router/SKILL.md": skillMd,
-      "https://raw.githubusercontent.com/mibuchik/xall-skills/main/skills/skill-router/references/map.txt": helperTxt,
+      "https://raw.githubusercontent.com/mibuchik/tavi-skills/main/skills/skill-router/SKILL.md": skillMd,
+      "https://raw.githubusercontent.com/mibuchik/tavi-skills/main/skills/skill-router/references/map.txt": helperTxt,
     };
 
     const fetcher: BinaryFetcher = async (url) => {
@@ -86,7 +86,7 @@ describe("skillStore security & installation", () => {
 
     const client = new SkillStoreClient();
     const res = await client.installSkill({
-      repo: "mibuchik/xall-skills",
+      repo: "mibuchik/tavi-skills",
       branch: "main",
       skill: skillItem,
       scope: "global",
@@ -97,13 +97,13 @@ describe("skillStore security & installation", () => {
     expect(fs.existsSync(path.join(globalRoot, "skill-router", "SKILL.md"))).toBe(true);
     expect(fs.existsSync(path.join(globalRoot, "skill-router", "references", "map.txt"))).toBe(true);
 
-    // Installed skills scanner reads back version from .xall-store.json
+    // Installed skills scanner reads back version from .tavi-store.json
     const installed = listInstalledSkills(undefined, globalRoot);
     expect(installed).toHaveLength(1);
     expect(installed[0]).toMatchObject({
       id: "skill-router",
       installedVersion: "1.2.0",
-      installedRepo: "mibuchik/xall-skills",
+      installedRepo: "mibuchik/tavi-skills",
     });
 
     // Reject tampered SHA-256 without corrupting existing installation
@@ -115,7 +115,7 @@ describe("skillStore security & installation", () => {
       ],
     };
     const badRes = await client.installSkill({
-      repo: "mibuchik/xall-skills",
+      repo: "mibuchik/tavi-skills",
       branch: "main",
       skill: tamperedSkill,
       scope: "global",
@@ -172,8 +172,8 @@ describe("skillStore security & installation", () => {
     const requestedUrls: string[] = [];
     const manifestJson = JSON.stringify({
       schemaVersion: 1,
-      name: "XaLL Skills Marketplace",
-      repo: "mibuchik/xall-skills",
+      name: "Tavi Skills Marketplace",
+      repo: "mibuchik/tavi-skills",
       branch: "main",
       updatedAt: "2026-12-04T00:00:00Z",
       categories: [],
@@ -185,13 +185,13 @@ describe("skillStore security & installation", () => {
     };
 
     const client = new SkillStoreClient();
-    await client.fetchMarketplace({ repo: "mibuchik/xall-skills", branch: "main", fetcher });
-    await client.fetchMarketplace({ repo: "mibuchik/xall-skills", branch: "main", force: true, fetcher });
+    await client.fetchMarketplace({ repo: "mibuchik/tavi-skills", branch: "main", fetcher });
+    await client.fetchMarketplace({ repo: "mibuchik/tavi-skills", branch: "main", force: true, fetcher });
 
     expect(requestedUrls).toHaveLength(2);
-    expect(requestedUrls[0]).toBe("https://raw.githubusercontent.com/mibuchik/xall-skills/main/marketplace.json");
+    expect(requestedUrls[0]).toBe("https://raw.githubusercontent.com/mibuchik/tavi-skills/main/marketplace.json");
     expect(requestedUrls[1]).toMatch(
-      /^https:\/\/raw\.githubusercontent\.com\/mibuchik\/xall-skills\/main\/marketplace\.json\?t=\d+$/,
+      /^https:\/\/raw\.githubusercontent\.com\/mibuchik\/tavi-skills\/main\/marketplace\.json\?t=\d+$/,
     );
   });
 });

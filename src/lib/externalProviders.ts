@@ -1,3 +1,4 @@
+import { localModelId, localModelLabel } from "./modelSelection";
 import type { ExternalApiProtocol, ExternalApiProvider } from "./types";
 
 export interface ExternalProviderPreset {
@@ -109,24 +110,8 @@ export function parseExternalCodeModelSpec(
   return { provider, modelId };
 }
 
-export function isBuiltInXaLLModel(model: string): boolean {
-  const m = model.trim().toLowerCase();
-  return (
-    !m ||
-    m === "xallmi-lem" ||
-    m === "xallmi-hom" ||
-    m === "xallbi-ion" ||
-    m === "xallbi-com" ||
-    m === "xallbi-nam" ||
-    m === "xall-auto" ||
-    m.startsWith("xallmi-lem:") ||
-    m.startsWith("xallmi-hom:") ||
-    m.startsWith("xallbi-ion:") ||
-    m.startsWith("xallbi-com:") ||
-    m.startsWith("xallbi-nam:") ||
-    m.startsWith("xall-turbo/") ||
-    m.startsWith("ollama/")
-  );
+export function isBuiltInTaviModel(model: string): boolean {
+  return localModelId(model) !== undefined;
 }
 
 export function maskApiKey(rawKey: string): string {
@@ -191,7 +176,7 @@ export function providerEnvVarName(providerId: string): string {
     .replace(/[^a-zA-Z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "")
     .toUpperCase();
-  return `XALL_EXT_KEY_${core || "CUSTOM"}`;
+  return `TAVI_EXT_KEY_${core || "CUSTOM"}`;
 }
 
 export function protocolBadgeLabel(protocol: ExternalApiProtocol): string {
@@ -217,13 +202,7 @@ export function formatShortModelBadge(model: string, providers: readonly Externa
     const shortId = tail.split("/").pop() || tail;
     return shortId.length > 18 ? `${shortId.slice(0, 17)}…` : shortId;
   }
-  const low = model.toLowerCase();
-  if (low.includes("nam")) return "NaM";
-  if (low.includes("com")) return "CoM";
-  if (low.includes("ion")) return "IoN";
-  if (low.includes("hom")) return "HoM";
-  if (low.includes("auto")) return "Auto";
-  return "LeM";
+  return localModelLabel(model) ?? model;
 }
 
 export function formatChatMessageModelLabel(model: string, providers: readonly ExternalApiProvider[] = []): string {
@@ -232,5 +211,5 @@ export function formatChatMessageModelLabel(model: string, providers: readonly E
     const prov = providers.find((p) => p.id === ext.providerId);
     return prov ? `${ext.modelId} (${prov.name})` : ext.modelId;
   }
-  return model;
+  return localModelLabel(model) ?? model;
 }

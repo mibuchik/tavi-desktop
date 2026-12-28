@@ -1,11 +1,12 @@
 {
-  "name": "xall-desktop",
+  "name": "tavi-desktop",
   "version": "0.4.1",
-  "description": "Cross-platform launcher & installer for XaLL Desktop (Linux x64 & Windows x64) — local-first AI workspace for XaLL AI models",
+  "description": "Cross-platform launcher & installer for Tavi Desktop (Linux x64 & Windows x64) — local-first AI workspace for Aperfold models",
+  "author": "Aperfold",
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "bin": {
-    "xall-desktop": "bin/xall-desktop.mjs"
+    "tavi-desktop": "bin/tavi-desktop.mjs"
   },
   "files": [
     "bin/",
@@ -16,8 +17,8 @@
     "node": ">=20.0.0"
   },
   "keywords": [
-    "xall",
-    "xall-ai",
+    "tavi",
+    "aperfold",
     "llm",
     "local-ai",
     "ollama",
@@ -27,11 +28,11 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/mibuchik/xall-desktop.git",
+    "url": "git+https://github.com/mibuchik/tavi-desktop.git",
     "directory": "npm-launcher"
   },
-  "homepage": "https://github.com/mibuchik/xall-desktop#readme",
+  "homepage": "https://aperfold.vercel.app",
   "bugs": {
-    "url": "https://github.com/mibuchik/xall-desktop/issues"
+    "url": "https://github.com/mibuchik/tavi-desktop/issues"
   }
 }

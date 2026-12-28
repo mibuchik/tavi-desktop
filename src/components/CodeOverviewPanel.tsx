@@ -16,7 +16,6 @@ import {
   GitBranch,
   History,
   MessageSquarePlus,
-  MoreVertical,
   Play,
   Plug,
   Plus,
@@ -581,7 +580,7 @@ export function CodeOverviewPanel({
               title={t.codeToggleInspector}
               aria-label={t.codeToggleInspector}
             >
-              <MoreVertical size={14} />
+              <X size={15} />
             </button>
           </div>
         </header>
@@ -925,6 +924,8 @@ export function CodeOverviewPanel({
               <Plus size={14} />
             </button>
           ) : null}
+          <button type="button" className="btn-ghost" onClick={onCollapseInspector}
+            aria-label={t.codeToggleInspector} title={t.codeToggleInspector}><X size={15} /></button>
         </div>
       </header>
 

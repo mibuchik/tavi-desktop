@@ -9,7 +9,7 @@ import type {
   StoreSkillItem,
 } from "../src/lib/types";
 
-export const DEFAULT_SKILLS_REPO = "mibuchik/xall-skills";
+export const DEFAULT_SKILLS_REPO = "mibuchik/tavi-skills";
 export const DEFAULT_SKILLS_BRANCH = "main";
 
 const REPO_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/;
@@ -31,6 +31,11 @@ async function defaultBinaryFetcher(
   return { ok: resp.ok, status: resp.status, bytes: buf };
 }
 
+export function currentSkillsRepo(repo: string): string {
+  return /^(?:https?:\/\/github\.com\/)?mibuchik\/xall-skills(?:\.git)?\/?$/i.test(repo.trim())
+    ? DEFAULT_SKILLS_REPO : repo;
+}
+
 export function normalizeRepoSpec(repo?: string): string {
   const clean = (repo || DEFAULT_SKILLS_REPO)
     .trim()
@@ -40,7 +45,7 @@ export function normalizeRepoSpec(repo?: string): string {
   if (!REPO_RE.test(clean) || clean.includes("..")) {
     throw new Error(`Invalid GitHub repository spec: '${repo}' (expected 'owner/repo')`);
   }
-  return clean;
+  return currentSkillsRepo(clean);
 }
 
 export function normalizeBranch(branch?: string): string {
@@ -240,7 +245,7 @@ export class SkillStoreClient {
           files: files.map((f) => ({ path: f.path, sha256: f.sha256 })),
         };
         fs.writeFileSync(
-          path.join(stagingDir, ".xall-store.json"),
+          path.join(stagingDir, ".tavi-store.json"),
           JSON.stringify(meta, null, 2),
           { encoding: "utf-8", mode: 0o600, flag: "wx" },
         );

@@ -1,5 +1,6 @@
 import type { AppLanguage } from "./types";
 import type { SkillEntry } from "./types";
+import { pluginShortcuts, type DesktopPlugin } from "./plugins";
 
 export type SlashScope = "chat" | "code";
 export type SlashCategory = "panel" | "agent" | "workflow" | "session";
@@ -351,10 +352,10 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
     scopes: ["code", "chat"],
     category: "session",
     takesArg: true,
-    argHint: { ru: "<lem|ion|auto>", en: "<lem|ion|auto>" },
+    argHint: { ru: "[thread|dabl|fimno]", en: "[thread|dabl|fimno]" },
     description: {
-      ru: "Переключить модель (lem, ion или auto)",
-      en: "Switch active model (lem, ion, or auto)",
+      ru: "Сменить модель. Без имени выбирается следующая. В чате доступна auto",
+      en: "Choose a model or cycle to the next. Chat also supports auto",
     },
   },
   {
@@ -375,8 +376,8 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
     scopes: ["code", "chat"],
     category: "session",
     description: {
-      ru: "Открыть окно настроек XaLL Desktop",
-      en: "Open XaLL Desktop Settings",
+      ru: "Открыть окно настроек Tavi Desktop",
+      en: "Open Tavi Desktop Settings",
     },
   },
   {
@@ -415,8 +416,18 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
     scopes: ["code", "chat"],
     category: "session",
     description: {
-      ru: "Открыть «Магазин скиллов» (100 скиллов с GitHub)",
-      en: "Open the Skills Store (100 skills from GitHub)",
+      ru: "Открыть магазин навыков и плагинов",
+      en: "Browse skills and plugins in the store",
+    },
+  },
+  {
+    id: "plugins",
+    command: "plugins",
+    scopes: ["code", "chat"],
+    category: "session",
+    description: {
+      ru: "Открыть плагины OpenAI и Claude, подключить MCP или импортировать папку",
+      en: "Browse OpenAI and Claude plugins, connect MCP, or import a folder",
     },
   },
   {
@@ -454,6 +465,7 @@ export function getSlashSuggestions(params: {
   scope: SlashScope;
   language: AppLanguage;
   skills: SkillEntry[];
+  plugins?: DesktopPlugin[];
 }): SlashSuggestionItem[] {
   const { input, scope, language, skills } = params;
   if (!input.startsWith("/")) return [];
@@ -501,7 +513,7 @@ export function getSlashSuggestions(params: {
     return 0;
   });
 
-  return filtered.map((c) => {
+  const builtins = filtered.map((c) => {
     const requiresArgForExecute = Boolean(
       c.takesArg && !["review", "terminal", "test", "compact", "permissions"].includes(c.command),
     );
@@ -515,6 +527,26 @@ export function getSlashSuggestions(params: {
       executeOnEnter: !requiresArgForExecute,
     };
   });
+
+  const pluginItems: SlashSuggestionItem[] = [];
+  for (const plugin of params.plugins ?? []) {
+    if (!plugin.enabled) continue;
+    for (const shortcut of pluginShortcuts(plugin)) {
+      if (shortcut.kind === "skill" || (scope === "chat" && shortcut.kind !== "command")) continue;
+      if (q && !shortcut.label.toLowerCase().includes(q)) continue;
+      pluginItems.push({
+        id: "plugin:" + shortcut.label,
+        insertText: shortcut.label + " ",
+        displayCommand: shortcut.label,
+        description: plugin.displayName,
+        category: "agent",
+        badge: shortcut.kind === "agent" ? (language === "ru" ? "агент" : "agent") : (language === "ru" ? "плагин" : "plugin"),
+        executeOnEnter: false,
+      });
+      if (pluginItems.length >= 24) return [...builtins, ...pluginItems];
+    }
+  }
+  return [...builtins, ...pluginItems];
 }
 
 export function buildWorkflowPrompt(

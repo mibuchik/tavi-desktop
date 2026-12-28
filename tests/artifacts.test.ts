@@ -8,7 +8,7 @@ import {
 import type { ChatMessage } from "../src/lib/types";
 
 describe("artifact extraction and sandbox rendering", () => {
-  it("extracts explicit xall-artifact tags and increments versions across turns", () => {
+  it("extracts explicit tavi-artifact tags and increments versions across turns", () => {
     const messages: ChatMessage[] = [
       {
         id: "m1",
@@ -21,7 +21,7 @@ describe("artifact extraction and sandbox rendering", () => {
         id: "m2",
         role: "assistant",
         content:
-          'Updated v2:\n<xall-artifact identifier="clock" type="html" title="Clock Widget"><h1>12:01</h1></xall-artifact>',
+          'Updated v2:\n<tavi-artifact identifier="clock" type="html" title="Clock Widget"><h1>12:01</h1></tavi-artifact>',
         createdAt: 2,
       },
     ];
@@ -39,7 +39,7 @@ describe("artifact extraction and sandbox rendering", () => {
       {
         id: "m3",
         role: "assistant",
-        content: "Diagram:\n```mermaid\nflowchart TD\nA[Desktop] --> B[XaLL API]\n```",
+        content: "Diagram:\n```mermaid\nflowchart TD\nA[Desktop] --> B[Tavi API]\n```",
         createdAt: 3,
       },
     ];
@@ -53,7 +53,12 @@ describe("artifact extraction and sandbox rendering", () => {
     expect(doc).toContain("Content-Security-Policy");
     expect(doc).toContain('name="color-scheme" content="dark"');
     expect(doc).toContain("<svg");
-    expect(doc).toContain("XaLL API");
+    expect(doc).toContain("Tavi API");
+    const light = buildSandboxDocument(allArtifacts[0], "warm-paper");
+    expect(light).toContain('name="color-scheme" content="light"');
+    expect(light).toContain('fill="#fff9f1"');
+    expect(light).toContain('stroke="#ad3c20"');
+    expect(light).toContain('fill="#332528"');
   });
 
   it("injects strict CSP and dark color-scheme into full HTML documents", () => {
@@ -71,10 +76,10 @@ describe("artifact extraction and sandbox rendering", () => {
     expect(doc).toContain('content="dark"');
   });
 
-  it("removes explicit xall-artifact and fenced code artifacts cleanly from message markdown", () => {
+  it("removes explicit tavi-artifact and fenced code artifacts cleanly from message markdown", () => {
     const rawExplicit =
-      'Intro text.\n<xall-artifact identifier="a" type="html" title="One"><p>1</p></xall-artifact>\n' +
-      '<xall-artifact identifier="b" type="svg" title="Two"><svg/></xall-artifact>';
+      'Intro text.\n<tavi-artifact identifier="a" type="html" title="One"><p>1</p></tavi-artifact>\n' +
+      '<tavi-artifact identifier="b" type="svg" title="Two"><svg/></tavi-artifact>';
     const afterFirst = removeArtifactFromMessageContent(rawExplicit, "m1", "m1:art:0");
     expect(afterFirst).not.toContain('identifier="a"');
     expect(afterFirst).toContain('identifier="b"');

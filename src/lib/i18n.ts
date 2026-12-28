@@ -9,6 +9,12 @@ export interface UiStrings {
 
   // Sidebar
   workspaceNav: string;
+  shell: {
+    showSidebar: string; hideSidebar: string; find: string; searchPlaceholder: string;
+    go: string; navigate: string; actions: string; nextLight: string; nextDark: string;
+    noMatch: string; recent: string; today: string; yesterday: string; older: string;
+    cloud: string; previous: string; next: string; shortcuts: string;
+  };
   newChat: string;
   alreadyInNewChat: string;
   newCodeChat: string;
@@ -59,6 +65,7 @@ export interface UiStrings {
   noProject: string;
   projectPrefix: string;
   stopGeneration: string;
+  returnToStream: string;
   sendMessage: string;
   removeItem: (name: string) => string;
 
@@ -81,6 +88,10 @@ export interface UiStrings {
   // Projects view
   projectsTitle: string;
   projectsSubtitle: string;
+  projectUI: {
+    unsaved: string; discard: string; search: string; noMatches: string; truncated: string;
+    removeProject: (name: string) => string; removeFile: (name: string) => string; dirtyHint: string;
+  };
   newProject: string;
   noProjectsYet: string;
   noDescription: string;
@@ -102,6 +113,12 @@ export interface UiStrings {
 
   // Code workspace
   codeTitle: string;
+  playback: {
+    title: string; run: string; checkpoint: string; prompt: string; result: string;
+    output: string; input: string; jump: string; play: string; pause: string; live: string;
+    clear: string; attached: string; complete: string; empty: string; seconds: string;
+    latest: string; recent: string; draft: string; pin: string; unpin: string; hint: string;
+  };
   changedCount: (n: number) => string;
   refresh: string;
   openFolder: string;
@@ -209,6 +226,10 @@ export interface UiStrings {
 
   // Skills Store
   storeTitle: string;
+  storePlugins: string;
+  storeTopics: string;
+  storeTarget: string;
+  storeConfirmRemoval: (name: string) => string;
   storeSubtitle: (count: number, repo: string) => string;
   storeFeaturedBadge: string;
   storeSearchPlaceholder: string;
@@ -243,6 +264,8 @@ export interface UiStrings {
   languageHint: string;
   themeHeading: string;
   themeHint: string;
+  reduceMotion: string;
+  reduceMotionHint: string;
   themes: Record<AppTheme, { name: string; desc: string }>;
   apiUrlLabel: string;
   apiKeyPathLabel: string;
@@ -298,6 +321,10 @@ export interface UiStrings {
   // v0.2.0: Models, Hardware Telemetry, Network Audit, Compare & RAG
   tabCompare: string;
   tabModels: string;
+  map: {
+    title: string; branch: string; point: string; current: string; center: string; jump: string;
+    fresh: string; question: string; response: string; zoomIn: string; zoomOut: string; tip: string;
+  };
   branchBadge: string;
   forkFromHere: string;
   forkFromHereHint: string;
@@ -310,6 +337,11 @@ export interface UiStrings {
   ragTestButton: string;
   modelsTitle: string;
   modelsSubtitle: string;
+  library: {
+    all: string; installed: string; transfers: string; empty: string; estimates: string; details: string;
+    requirements: string; noData: string; command: string; copyFailed: string;
+    updateAvailable: string; installUpdate: string; previousRelease: string; previousLabel: string;
+  };
   gpuUnavailable: string;
   networkAuditTitle: string;
   zeroCloudBadge: string;
@@ -330,6 +362,10 @@ export interface UiStrings {
   deleteModel: string;
   verifyingSha256: string;
   downloadError: string;
+  arena: {
+    blind: string; blindHint: string; reveal: string; pick: string; chosen: string; hidden: string;
+    reset: string; swap: string; failed: string; paused: string; revealHint: string;
+  };
   compareTitle: string;
   compareSubtitle: string;
   compareModeSequential: string;
@@ -405,8 +441,16 @@ function ruToolsWord(n: number): string {
 }
 
 const RU: UiStrings = {
-  appName: "XaLL Desktop",
+  appName: "Tavi Desktop",
   minimize: "Свернуть окно",
+  shell: {
+    showSidebar: "Развернуть панель", hideSidebar: "Свернуть панель", find: "Поиск и команды",
+    searchPlaceholder: "Найти чат, проект, папку или команду", go: "Открыть", navigate: "Выбрать",
+    actions: "Команды", nextLight: "Включить светлую тему", nextDark: "Включить тёмную тему",
+    noMatch: "Попробуйте другое название или часть пути.", recent: "Недавние", today: "Сегодня",
+    yesterday: "Вчера", older: "Ранее", cloud: "В облако", previous: "Назад", next: "Вперёд",
+    shortcuts: "Горячие клавиши",
+  },
   maximize: "Развернуть окно",
   close: "Закрыть окно",
 
@@ -427,35 +471,35 @@ const RU: UiStrings = {
   recentCodeChats: "Недавние код-чаты",
   noMatchingCodeChats: "Код-чаты не найдены.",
   deleteCodeChat: "Удалить код-чат",
-  checkingApi: "Проверка XaLL API...",
-  apiOnline: "XaLL API · Онлайн",
+  checkingApi: "Проверка Tavi API...",
+  apiOnline: "Tavi API · Онлайн",
   apiGatewayBusy: "Шлюз активен · GPU занят",
-  apiOffline: "XaLL API недоступен",
+  apiOffline: "Tavi API недоступен",
   refreshStatus: "Обновить статус",
   settingsAndMcp: "Настройки и MCP",
   mcpUnit: "MCP",
 
-  heroTitle: "Над чем поработаем сегодня?",
+  heroTitle: "Что создадим сегодня?",
   heroSubtitle:
-    "Локальное рассуждение на XaLLmi LeM и XaLLbi IoN через XaLL API с изолированными Артефактами, Проектами, Code Workspace и stdio MCP.",
+    "Локальное рассуждение с Thread 1, Dabl 1 и Fimno 1 через Tavi API с изолированными Артефактами, Проектами, Code Workspace и stdio MCP.",
   starters: [
     {
-      title: "Создать интерактивный артефакт",
+      title: "Создать виджет",
       desc: "Живой HTML/SVG-виджет с предпросмотром прямо в правой песочнице.",
       prompt: "Сделай интерактивный HTML/JS калькулятор скорости инференса (tok/s и задержка) как артефакт.",
     },
     {
-      title: "Разобрать гонку в асинхронном коде",
-      desc: "Найти утечку блокировок и предложить минимальный чистый фикс с LeM v2.",
+      title: "Проверить код",
+      desc: "Найти утечку блокировок и предложить минимальный чистый фикс с Fimno 1.",
       prompt: "Разбери, как правильно освобождать семафор в однопоточной asyncio-очереди GPU при обрыве SSE-клиента.",
     },
     {
-      title: "Нарисовать схему в Mermaid",
+      title: "Построить схему",
       desc: "Визуализировать сервисы, границы IPC и потоки данных полностью оффлайн.",
-      prompt: "Нарисуй Mermaid flowchart: Electron main -> preload -> XaLL API -> локальные stdio MCP серверы.",
+      prompt: "Нарисуй Mermaid flowchart: Electron main -> preload -> Tavi API -> локальные stdio MCP серверы.",
     },
     {
-      title: "Написать утилиту на Python",
+      title: "Написать скрипт",
       desc: "Чистый код с типизацией, защитой от краевых случаев и тестами pytest.",
       prompt: "Напиши потоковый JSONL-парсер на Python без зависимостей с тестами pytest.",
     },
@@ -475,26 +519,25 @@ const RU: UiStrings = {
   copy: "Копировать",
   copied: "Скопировано",
 
-  composerPlaceholder: "Напишите XaLL... (Enter — отправить, Shift+Enter — новая строка, можно перетащить файлы)",
+  composerPlaceholder: "Спросите Tavi или прикрепите файл…",
   attachFiles: "Прикрепить файлы или изображения",
   modelLabel: "Модель",
-  effortPrefix: "Effort",
-  effortLabel: "Уровень рассуждения (Effort)",
+  effortPrefix: "Режим",
+  effortLabel: "Глубина рассуждения",
   megaThinkTitle: "Включить глубокий режим MegaThink",
   projectLabel: "Контекст проекта",
   noProject: "Без проекта",
   projectPrefix: "Проект",
   stopGeneration: "Остановить генерацию",
+  returnToStream: "Перейти в чат, где Tavi сейчас отвечает",
   sendMessage: "Отправить сообщение",
   removeItem: (name) => `Удалить ${name}`,
 
   modelDescriptions: {
-    "xallbi-nam": "Флагман 73B MoA (1M контекст · 384 эксперта + MoD + MTP · 70–80 t/s · кибербез и код)",
-    "xallmi-lem": "Полная 9B (5.6 ГБ) — лучший быстрый код и точность (12+ ГБ VRAM)",
-    "xallmi-hom": "Компактная 9B (4.4 ГБ · 256K) — длинный контекст на 8 ГБ GPU",
-    "xallbi-ion": "Полная MoE (31 ГБ) — максимум знаний без сжатия (32+ ГБ RAM)",
-    "xallbi-com": "Компактная MoE (18.5 ГБ · 512K) — для ноутбуков 16–32 ГБ RAM",
-    "xall-auto": "Автовыбор между LeM и IoN",
+    "xallbi-nam": "До 1M токенов · 384 эксперта",
+    "xallmi-lem": "До 512K токенов · Q4_K_M · 5,6 ГБ",
+    "xallbi-ion": "До 1M токенов · IQ4_XS · 32 ГБ",
+    "xall-auto": "Автоматический выбор модели через Tavi API",
   },
   effortLabels: {
     ultra_low: "Ultra Low",
@@ -526,7 +569,14 @@ const RU: UiStrings = {
   artifactVersion: "Версия артефакта",
 
   projectsTitle: "Проекты",
-  projectsSubtitle: "Постоянные системные инструкции и локальные файлы знаний, автоматически подключаемые к чатам проекта.",
+  projectsSubtitle: "Чаты одного проекта используют общие инструкции и файлы.",
+  projectUI: {
+    unsaved: "Есть правки", discard: "Отменить правки", search: "Искать в файлах проекта",
+    noMatches: "Совпадений нет", truncated: "Показано начало файла",
+    removeProject: (name) => `Удалить проект «${name}» и его индекс? Чаты сохранятся.`,
+    removeFile: (name) => `Убрать «${name}» из проекта? Исходный файл останется на диске.`,
+    dirtyHint: "Сохраните изменения, чтобы использовать их в чате.",
+  },
   newProject: "Новый проект",
   noProjectsYet: "Проектов пока нет. Создайте проект, чтобы закрепить инструкции и справочные файлы.",
   noDescription: "Без описания",
@@ -560,11 +610,11 @@ const RU: UiStrings = {
   workingTreeClean: (branch) => `Рабочее дерево чистое (ветка ${branch}).`,
   changedFilesLabel: "Изменённые файлы:",
   clickFileHint: "Нажмите на любой файл слева, чтобы открыть его содержимое.",
-  codeAgentTitle: "XaLL Code Agent",
+  codeAgentTitle: "Tavi Code Agent",
   running: "Работает",
   idle: "Ожидает",
-  codeConsoleReady: "Готов к работе. Выберите репозиторий и запустите задачу через XaLL Code с живым просмотром Git Diff.\n",
-  codePromptPlaceholder: "Поставьте задачу XaLL Code... (Enter — запустить, Shift+Enter — новая строка)",
+  codeConsoleReady: "Готов к работе. Выберите репозиторий и запустите задачу через Tavi Code с живым просмотром Git Diff.\n",
+  codePromptPlaceholder: "Опишите задачу или добавьте @файл…",
   stopAgent: "Остановить",
   runCodeAgent: "Запустить",
   stoppedByUser: "\n[остановлено пользователем]\n",
@@ -580,33 +630,40 @@ const RU: UiStrings = {
   codeConfirmDiscard: "Откатить файл?",
   codeCancel: "Отмена",
   codeContinueSession: "Продолжить",
-  codeContinueHint: "Продолжить предыдущую сессию XaLL Code (--continue)",
+  codeContinueHint: "Продолжить предыдущую сессию Tavi Code (--continue)",
   codeWorktree: "Worktree",
   codeWorktreeHint: "Изолировать изменения в отдельном Git worktree (--worktree)",
+  playback: {
+    title: "Ход задачи", run: "Запуск", checkpoint: "Снимок проекта", prompt: "Задача", result: "Ответ",
+    input: "Параметры", output: "Результат", jump: "Перейти к шагу", play: "Смотреть по шагам", pause: "Пауза",
+    live: "Выполняется", clear: "Очистить историю этой сессии?", attached: "В контексте",
+    complete: "Выполнено", empty: "Вывод не записан", seconds: "с", latest: "К последнему шагу", recent: "Недавние папки",
+    draft: "Вставить в запрос", pin: "Прикрепить", unpin: "Открепить", hint: "Выберите файлы для запроса",
+  },
   codeClearHistory: "Очистить ленту",
   codeRerun: "Повторить",
   codeDoneBadge: "Готово",
   codeFailedBadge: "Ошибка",
   codeHeroTitle: "Агентская разработка в локальном репозитории",
-  codeHeroSubtitle: "Ставьте задачи XaLL Code, прикрепляйте нужные @файлы из инспектора справа и сразу проверяйте каждый изменённый файл в Git Diff.",
+  codeHeroSubtitle: "Ставьте задачи Tavi Code, прикрепляйте нужные @файлы из инспектора справа и сразу проверяйте каждый изменённый файл в Git Diff.",
   codeStarters: [
     {
-      title: "Разобрать архитектуру",
+      title: "Архитектура",
       desc: "Быстро понять структуру модулей, точки входа и связи в репозитории.",
       prompt: "Изучи структуру этого репозитория и кратко распиши архитектуру, ключевые файлы и поток данных.",
     },
     {
-      title: "Проверить текущие изменения",
+      title: "Проверить diff",
       desc: "Аудит git diff на баги, краевые случаи, гонки и забытые проверки.",
       prompt: "Проверь текущий git diff в репозитории на баги, регрессии и краевые случаи. Предложи конкретные правки.",
     },
     {
-      title: "Написать или починить тесты",
+      title: "Добавить тесты",
       desc: "Запустить тестовый раннер и добавить покрытие для ключевой логики.",
       prompt: "Найди тестовый раннер в проекте, запусти тесты и добавь недостающие unit-тесты на краевые случаи.",
     },
     {
-      title: "Безопасный рефакторинг",
+      title: "Рефакторинг",
       desc: "Упростить сложные функции без изменения внешнего поведения.",
       prompt: "Найди самые перегруженные модули в проекте и предложи минимальный безопасный рефакторинг с проверкой сборки.",
     },
@@ -620,9 +677,8 @@ const RU: UiStrings = {
   snapshotInitGit: "Инициализировать Git",
   snapshotLimitedHint:
     "Большая или домашняя папка: отслеживаются только файлы верхнего уровня и @-прикреплённые. Выберите папку проекта для полного ревью.",
-  codeNoFolderTitle: "Папка проекта не выбрана",
-  codeNoFolderDesc:
-    "Откройте папку с вашим проектом — XaLL Code покажет дерево файлов, Ревью (даже без Git), встроенный терминал и сохранит ваши артефакты и планы отдельно для этого проекта.",
+  codeNoFolderTitle: "Откройте проект",
+  codeNoFolderDesc: "Выберите папку, чтобы работать с кодом, терминалом и изменениями в одном окне.",
   codeSaveArtifact: "Сохранить в Артефакты",
   codeSavedArtifact: "Сохранено в Артефакты",
   codeWorkTrace: "Ход работы",
@@ -642,9 +698,9 @@ const RU: UiStrings = {
   ovFiles: "Файлы",
   ovTerminal: "Терминал",
   ovExtensions: "Расширения",
-  ovSkills: "Скиллы",
-  ovSkillsSearch: "Фильтр скиллов...",
-  ovNoSkills: "Установленные скиллы (~/.agents/skills) не найдены.",
+  ovSkills: "Навыки",
+  ovSkillsSearch: "Поиск навыков…",
+  ovNoSkills: "Установленные навыки (~/.agents/skills) не найдены.",
   ovUseSkill: "Вставить /skill",
   ovMcpSection: "MCP-серверы",
   ovSubagents: "Субагенты",
@@ -674,37 +730,39 @@ const RU: UiStrings = {
   slashMenuLabel: "Команды",
   slashMenuKeysHint: "↑↓ выбор · Tab вставка · Enter выполнить · Esc",
   slashCatPanel: "Панель",
-  slashCatAgent: "Агенты и скиллы",
+  slashCatAgent: "Агенты и навыки",
   slashCatWorkflow: "AI-воркфлоу",
   slashCatSession: "Сессия и режимы",
   slashTriggerTitle: "Открыть список / команд",
 
-  storeTitle: "Магазин скиллов",
-  storeSubtitle: (count, repo) => `${count} скиллов · GitHub: ${repo}`,
-  storeFeaturedBadge: "Рекомендованный скилл",
-  storeSearchPlaceholder: "Поиск по скиллам, тегам и темам...",
+  storeTitle: "Магазин навыков",
+  storePlugins: "Плагины",
+  storeTopics: "Категории", storeTarget: "Куда установить", storeConfirmRemoval: (name) => `Удалить навык «${name}»?`,
+  storeSubtitle: (count, repo) => `GitHub · ${repo} · ${count}`,
+  storeFeaturedBadge: "Рекомендуем",
+  storeSearchPlaceholder: "Поиск по навыкам и тегам",
   storeAllCategories: "Все темы",
   storeInstalledFilter: "Установленные",
-  storeScopeGlobal: "Глобально (~/.agents)",
-  storeScopeRepo: "Репозиторий (.agents)",
-  storeInstall: "Скачать",
+  storeScopeGlobal: "Глобально",
+  storeScopeRepo: "В проект",
+  storeInstall: "Установить",
   storeInstalling: "Скачивание...",
   storeInstalled: "Установлен",
   storeUpdate: "Обновить",
   storeUninstall: "Удалить",
   storePreview: "Открыть SKILL.md",
-  storeLoading: "Загрузка каталога скиллов с GitHub...",
-  storeLoadError: "Не удалось загрузить каталог скиллов",
+  storeLoading: "Загрузка каталога навыков с GitHub…",
+  storeLoadError: "Не удалось загрузить каталог навыков",
   storeRetry: "Повторить",
-  storeEmptyMatch: "По этому запросу скиллов не найдено.",
+  storeEmptyMatch: "По этому запросу нет навыков.",
   storeFilesCount: (n) => `${n} ${ruFilesWord(n)}`,
-  storeOpenStore: "Магазин скиллов",
-  storeRegistryRepoLabel: "GitHub-репозиторий магазина скиллов (owner/repo)",
+  storeOpenStore: "Магазин",
+  storeRegistryRepoLabel: "GitHub-репозиторий магазина навыков (owner/repo)",
   storePreviewLoading: "Загрузка SKILL.md с GitHub...",
   storePreviewFilesTitle: "Файлы в пакете",
   storeInstalledIn: (scope) => (scope === "repo" ? "В текущем репо (.agents/skills)" : "Глобально (~/.agents/skills)"),
 
-  settingsTitle: "Настройки XaLL Desktop",
+  settingsTitle: "Настройки Tavi Desktop",
   tabAppearance: "Внешний вид",
   tabApi: "API и провайдеры",
   tabMcp: "Локальный MCP",
@@ -712,30 +770,20 @@ const RU: UiStrings = {
   languageHeading: "Язык интерфейса",
   languageHint: "Применяется мгновенно ко всем вкладкам и меню.",
   themeHeading: "Цветовая тема",
-  themeHint: "Палитры настроены для комфортного многочасового чтения без засвета и галяции.",
+  reduceMotion: "Уменьшить движение",
+  reduceMotionHint: "Отключает анимацию логотипа, карточек и переходов. Системное ограничение действует всегда.",
+  themeHint: "Сменить светлую и тёмную тему можно и в верхней панели.",
   themes: {
-    "warm-charcoal": {
-      name: "Warm Charcoal",
-      desc: "Тёплый графитовый уголь и приглушённый минеральный бирюзовый",
-    },
-    "linear-graphite": {
-      name: "Linear Graphite",
-      desc: "Чистый нейтральный графит с тончайшими разделителями",
-    },
-    "warm-paper": {
-      name: "Warm Paper (Светлая)",
-      desc: "Мягкая тёплая бумага и контрастные чернила для дневной работы",
-    },
-    system: {
-      name: "Системная",
-      desc: "Автоматически следует светлой или тёмной схеме ОС",
-    },
+    "warm-charcoal": { name: "Тёмная", desc: "Угольный фон и абрикосовый акцент" },
+    "linear-graphite": { name: "Минеральная", desc: "Нейтральная с мятным акцентом" },
+    "warm-paper": { name: "Абрикосовая бумага", desc: "Светлая тема с тёплыми чернилами" },
+    system: { name: "Системная", desc: "Как в настройках устройства" },
   },
-  apiUrlLabel: "URL шлюза XaLL API",
+  apiUrlLabel: "URL шлюза Tavi API",
   apiKeyPathLabel: "Файл локального ключа API (читается только в main-процессе Electron)",
   defaultModelLabel: "Модель по умолчанию",
   defaultEffortLabel: "Уровень Effort по умолчанию",
-  saveApiSettings: "Сохранить настройки XaLL API",
+  saveApiSettings: "Сохранить настройки Tavi API",
   externalApisHeading: "Сторонние API-провайдеры",
   externalApisHint:
     "Добавляйте OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Groq или любой OpenAI-совместимый шлюз. Ключи хранятся локально в main-процессе (права 0600) и работают сразу в Чате и Коде.",
@@ -786,12 +834,18 @@ const RU: UiStrings = {
   quickEntryIntro: "Композиторы Wayland ограничивают глобальный перехват клавиш приложениями. Привяжите хоткей в Niri для мгновенного вызова Quick Entry:",
   quickEntryHint: "Нажмите Enter в Quick Entry, чтобы сразу открыть запрос в новом чате, или Esc чтобы скрыть окно.",
 
-  quickPlaceholder: "Спросите XaLL о чём угодно...",
+  quickPlaceholder: "Спросите Tavi о чём угодно…",
   quickFooterHint: "Enter — отправить · Esc — закрыть",
-  quickOpenAction: "Открыть в XaLL Desktop",
+  quickOpenAction: "Открыть в Tavi Desktop",
 
   tabCompare: "Арена",
   tabModels: "Модели",
+  map: {
+    title: "Карта чата", branch: "Ветки", point: "Шаг", current: "Текущая ветка",
+    center: "К текущему сообщению", jump: "К сообщению", fresh: "Начало ветки",
+    question: "Вы", response: "Ответ", zoomIn: "Приблизить", zoomOut: "Отдалить",
+    tip: "Выберите ответ, чтобы продолжить разговор в новой ветке.",
+  },
   branchBadge: "Ветка",
   forkFromHere: "Ответвить",
   forkFromHereHint: "Создать новую ветку чата с этого сообщения",
@@ -802,14 +856,21 @@ const RU: UiStrings = {
   ragFolderImported: (added, skipped) => `Проиндексировано: ${added} (пропущено: ${skipped})`,
   ragTestPlaceholder: "Проверить поиск по базе знаний проекта (BM25)...",
   ragTestButton: "Найти",
-  modelsTitle: "Модели Xall-AI и Железо",
-  modelsSubtitle: "Живая телеметрия GPU/VRAM, аудит приватности сети и загрузка официальных GGUF с проверкой SHA-256.",
+  modelsTitle: "Модели",
+  modelsSubtitle: "Локальные GGUF и каталог Aperfold. Загрузки проверяются по SHA-256.",
+  library: {
+    all: "Все", installed: "На устройстве", transfers: "Загрузки", empty: "В этом разделе пока нет моделей.",
+    estimates: "Оценка из каталога", details: "Параметры", requirements: "Требования", noData: "Нет данных",
+    command: "Скопировать команду", copyFailed: "Не удалось скопировать",
+    updateAvailable: "Есть обновление", installUpdate: "Скачать новую версию",
+    previousLabel: "Предыдущий выпуск", previousRelease: "Установлена предыдущая версия. Новая сохранится рядом с ней.",
+  },
   gpuUnavailable: "Дискретная GPU не обнаружена",
-  networkAuditTitle: "Аудит сети и приватности",
+  networkAuditTitle: "Сетевые запросы",
   zeroCloudBadge: "0 байт в облако",
   cloudRequestsCount: (n) => `Облако: ${n} запр.`,
   localRequestsLabel: "Локально",
-  registryRequestsLabel: "Реестры (HF/GH)",
+  registryRequestsLabel: "Реестры",
   cloudRequestsLabel: "Облако",
   inspectLog: "Лог",
   hideLog: "Скрыть",
@@ -824,14 +885,18 @@ const RU: UiStrings = {
   deleteModel: "Удалить",
   verifyingSha256: "Проверка SHA-256...",
   downloadError: "Ошибка загрузки",
-  compareTitle: "Локальная Арена — Сравнение моделей",
-  compareSubtitle: "Отправьте один промпт в две модели бок о бок, сравните качество, tok/s и TTFT.",
-  compareModeSequential: "Последовательно (защита 1 GPU)",
-  compareModeParallel: "Параллельный стрим",
-  compareQueued: "В очереди GPU",
-  compareQueuedHint: "Ожидает освобождения локального GPU после Модели A...",
-  compareEmptySlot: "Введите промпт ниже для сравнения.",
-  comparePlaceholder: "Сравнить ответы двух моделей (Enter — запуск, Shift+Enter — перенос)...",
+  arena: {
+    blind: "Вслепую", blindHint: "При запуске перемешать модели и скрыть их имена и скорость до выбора.",
+    reveal: "Раскрыть имена", pick: "Выбрать ответ", chosen: "Ваш выбор", hidden: "Ответ",
+    reset: "Новый раунд", swap: "Поменять модели местами", failed: "Не удалось получить ответ",
+    paused: "Остановлено", revealHint: "Выберите ответ или раскройте имена без голосования.",
+  },
+  compareTitle: "Арена",
+  compareSubtitle: "Один запрос, две модели. Лучший ответ можно продолжить в чате.",
+  compareModeSequential: "По очереди", compareModeParallel: "Параллельно",
+  compareQueued: "В очереди", compareQueuedHint: "Следующая модель запустится, когда освободится GPU.",
+  compareEmptySlot: "Здесь появится ответ",
+  comparePlaceholder: "Задайте обеим моделям один вопрос…",
   runCompare: "Сравнить",
   continueWithWinner: "Продолжить в чате",
 
@@ -840,11 +905,11 @@ const RU: UiStrings = {
   agentsMdMissing: "Создать AGENTS.md",
   agentsMdEditorTitle: "Память проекта — AGENTS.md",
   agentsMdRepoTab: "Репозиторий (AGENTS.md)",
-  agentsMdGlobalTab: "Глобально (~/.config/xall/AGENTS.md)",
+  agentsMdGlobalTab: "Глобально (~/.config/tavi/AGENTS.md)",
   agentsMdGenerateBtn: "Сгенерировать (/init)",
   agentsMdSaveBtn: "Сохранить",
   agentsMdSavedNotice: "Сохранено",
-  agentsMdHint: "Инструкции из AGENTS.md автоматически подмешиваются в новые запуски XaLL Code.",
+  agentsMdHint: "Инструкции из AGENTS.md автоматически подмешиваются в новые запуски Tavi Code.",
   permissionModeLabel: "Режим доступа",
   permissionLabels: {
     "read-only": "Только чтение",
@@ -858,7 +923,7 @@ const RU: UiStrings = {
   },
   homeFullAutoBadge: "Защита ~ активна",
   undoCheckpointBtn: "Откатить",
-  undoRolledBackBadge: "Откачено",
+  undoRolledBackBadge: "Откат выполнен",
   undoRunningLabel: "Откат...",
   contextUsageTitle: (used, limit, pct) => `Контекст: ${used} / ${limit} (${pct}%) — нажмите для /status`,
   compactingNow: "Сжатие контекста...",
@@ -877,7 +942,7 @@ const RU: UiStrings = {
   automationsCreateTitle: "Новая автоматизация",
   automationsNamePlaceholder: "Название (например, Проверка тестов)",
   automationsPromptPlaceholder: "Промпт для агента или bash-команда...",
-  automationsKindAgent: "Агент XaLL Code",
+  automationsKindAgent: "Агент Tavi Code",
   automationsKindShell: "Shell-команда",
   automationsIntervalLabel: "Интервал",
   automationsAddBtn: "Создать",
@@ -888,8 +953,16 @@ const RU: UiStrings = {
 };
 
 const EN: UiStrings = {
-  appName: "XaLL Desktop",
+  appName: "Tavi Desktop",
   minimize: "Minimize window",
+  shell: {
+    showSidebar: "Expand sidebar", hideSidebar: "Collapse sidebar", find: "Search and commands",
+    searchPlaceholder: "Find a chat, project, folder or command", go: "Open", navigate: "Select",
+    actions: "Commands", nextLight: "Switch to light theme", nextDark: "Switch to dark theme",
+    noMatch: "Try a different name or part of a folder path.", recent: "Recent", today: "Today",
+    yesterday: "Yesterday", older: "Earlier", cloud: "Cloud", previous: "Back", next: "Forward",
+    shortcuts: "Keyboard shortcuts",
+  },
   maximize: "Maximize window",
   close: "Close window",
 
@@ -910,35 +983,35 @@ const EN: UiStrings = {
   recentCodeChats: "Recent code chats",
   noMatchingCodeChats: "No matching code chats.",
   deleteCodeChat: "Delete code chat",
-  checkingApi: "Checking XaLL API...",
-  apiOnline: "XaLL API · Online",
+  checkingApi: "Checking Tavi API...",
+  apiOnline: "Tavi API · Online",
   apiGatewayBusy: "Gateway up · GPU busy",
-  apiOffline: "XaLL API offline",
+  apiOffline: "Tavi API offline",
   refreshStatus: "Refresh status",
   settingsAndMcp: "Settings & MCP",
   mcpUnit: "MCP",
 
-  heroTitle: "What are we building today?",
+  heroTitle: "What shall we build?",
   heroSubtitle:
-    "Local-first reasoning powered by XaLLmi LeM & XaLLbi IoN over XaLL API, with live sandboxed Artifacts, Projects, Code Workspace, and stdio MCP tools.",
+    "Local-first reasoning powered by Thread 1, Dabl 1 and Fimno 1 over Tavi API, with live sandboxed Artifacts, Projects, Code Workspace, and stdio MCP tools.",
   starters: [
     {
-      title: "Build an interactive artifact",
+      title: "Build a widget",
       desc: "Generate a live HTML/SVG widget rendered inside the split-pane sandbox.",
       prompt: "Create an interactive HTML/JS benchmarking calculator comparing latency and tokens/sec as an artifact.",
     },
     {
-      title: "Audit a tricky race condition",
-      desc: "Reason through concurrency, locks, and clean minimal patches with LeM v2.",
+      title: "Review code",
+      desc: "Reason through concurrency, locks, and clean minimal patches with Fimno 1.",
       prompt: "Review how a single-GPU asyncio queue should handle client disconnects during SSE streaming without leaking locks.",
     },
     {
-      title: "Draw a Mermaid architecture diagram",
+      title: "Map a system",
       desc: "Visualize services, IPC boundaries, and data flows cleanly offline.",
-      prompt: "Draw a Mermaid flowchart showing Electron main process, preload bridge, XaLL API gateway, and stdio MCP servers.",
+      prompt: "Draw a Mermaid flowchart showing Electron main process, preload bridge, Tavi API gateway, and stdio MCP servers.",
     },
     {
-      title: "Write a clean Python utility",
+      title: "Write a script",
       desc: "Fast production-ready script with full typing and pytest test cases.",
       prompt: "Write a zero-dependency Python JSONL streaming parser with backpressure and unit tests.",
     },
@@ -958,7 +1031,7 @@ const EN: UiStrings = {
   copy: "Copy",
   copied: "Copied",
 
-  composerPlaceholder: "Message XaLL... (Enter to send, Shift+Enter for newline, or drop files)",
+  composerPlaceholder: "Ask Tavi or drop a file…",
   attachFiles: "Attach files or images",
   modelLabel: "Model",
   effortPrefix: "Effort",
@@ -968,16 +1041,15 @@ const EN: UiStrings = {
   noProject: "No project",
   projectPrefix: "Project",
   stopGeneration: "Stop generation",
+  returnToStream: "Go to the chat where Tavi is responding",
   sendMessage: "Send message",
   removeItem: (name) => `Remove ${name}`,
 
   modelDescriptions: {
-    "xallbi-nam": "Flagship 73B MoA (1M context · 384 experts + MoD + MTP · 70–80 t/s · pentest & code)",
-    "xallmi-lem": "Full 9B (5.6 GB) — sharpest fast coding & accuracy (12+ GB VRAM)",
-    "xallmi-hom": "Compact 9B (4.4 GB · 256K) — long context on 8 GB GPU",
-    "xallbi-ion": "Full MoE (31 GB) — full 4-bit weights & knowledge (32+ GB RAM)",
-    "xallbi-com": "Compact MoE (18.5 GB · 512K) — long context for 16–32 GB RAM laptops",
-    "xall-auto": "Automatic routing between LeM and IoN",
+    "xallbi-nam": "Up to 1M tokens · 384 experts",
+    "xallmi-lem": "Up to 512K tokens · Q4_K_M · 5.6 GB",
+    "xallbi-ion": "Up to 1M tokens · IQ4_XS · 32 GB",
+    "xall-auto": "Automatic model selection via Tavi API",
   },
   effortLabels: {
     ultra_low: "Ultra Low",
@@ -1009,7 +1081,14 @@ const EN: UiStrings = {
   artifactVersion: "Artifact version",
 
   projectsTitle: "Projects",
-  projectsSubtitle: "Reusable system instructions and local knowledge files automatically injected into project chats.",
+  projectsSubtitle: "Chats in a project share its instructions and reference files.",
+  projectUI: {
+    unsaved: "Unsaved", discard: "Discard edits", search: "Search project files", noMatches: "No matches",
+    truncated: "Showing the start of the file",
+    removeProject: (name) => `Delete “${name}” and its index? Chats will be kept.`,
+    removeFile: (name) => `Remove “${name}” from the project? The original file will stay on disk.`,
+    dirtyHint: "Save your changes to use them in chat.",
+  },
   newProject: "New project",
   noProjectsYet: "No projects yet. Create one to attach persistent instructions and local reference files.",
   noDescription: "No description",
@@ -1043,11 +1122,11 @@ const EN: UiStrings = {
   workingTreeClean: (branch) => `Working tree clean on branch ${branch}.`,
   changedFilesLabel: "Changed files:",
   clickFileHint: "Click any file in the explorer to inspect its contents.",
-  codeAgentTitle: "XaLL Code Agent",
+  codeAgentTitle: "Tavi Code Agent",
   running: "Running",
   idle: "Idle",
-  codeConsoleReady: "Ready. Select a local repository and run XaLL Code tasks with live diff inspection.\n",
-  codePromptPlaceholder: "Assign a coding task to XaLL Code... (Enter to run, Shift+Enter for newline)",
+  codeConsoleReady: "Ready. Select a local repository and run Tavi Code tasks with live diff inspection.\n",
+  codePromptPlaceholder: "Describe your task or add an @file…",
   stopAgent: "Stop",
   runCodeAgent: "Run",
   stoppedByUser: "\n[stopped by user]\n",
@@ -1063,33 +1142,40 @@ const EN: UiStrings = {
   codeConfirmDiscard: "Discard changes?",
   codeCancel: "Cancel",
   codeContinueSession: "Continue",
-  codeContinueHint: "Continue the previous XaLL Code session (--continue)",
+  codeContinueHint: "Continue the previous Tavi Code session (--continue)",
   codeWorktree: "Worktree",
   codeWorktreeHint: "Run isolated in a new Git worktree (--worktree)",
+  playback: {
+    title: "Task replay", run: "Run", checkpoint: "Workspace checkpoint", prompt: "Task", result: "Answer",
+    input: "Input", output: "Output", jump: "Go to step", play: "Play steps", pause: "Pause",
+    live: "Running", clear: "Clear this session’s history?", attached: "Context",
+    complete: "Done", empty: "No output recorded", seconds: "s", latest: "Follow latest step", recent: "Recent folders",
+    draft: "Insert in prompt", pin: "Attach", unpin: "Detach", hint: "Choose files to include in your prompt",
+  },
   codeClearHistory: "Clear runs",
   codeRerun: "Rerun",
   codeDoneBadge: "Done",
   codeFailedBadge: "Failed",
   codeHeroTitle: "Agentic coding inside your local repository",
-  codeHeroSubtitle: "Delegate tasks to XaLL Code, attach @files from the inspector on the right, and review every per-file Git diff live.",
+  codeHeroSubtitle: "Delegate tasks to Tavi Code, attach @files from the inspector on the right, and review every per-file Git diff live.",
   codeStarters: [
     {
-      title: "Map repository architecture",
+      title: "Architecture",
       desc: "Inspect modules, entry points, and IPC/API boundaries quickly.",
       prompt: "Analyze this repository structure and summarize its architecture, key modules, and data flow.",
     },
     {
-      title: "Review current git diff",
+      title: "Review diff",
       desc: "Audit uncommitted changes for bugs, edge cases, and regressions.",
       prompt: "Review the current git diff for bugs, regressions, and edge cases, and propose minimal fixes.",
     },
     {
-      title: "Run & expand tests",
+      title: "Add tests",
       desc: "Execute the test suite and add targeted edge-case coverage.",
       prompt: "Detect the project test runner, run the test suite, and add missing unit tests for edge cases.",
     },
     {
-      title: "Safe refactor pass",
+      title: "Refactor",
       desc: "Simplify complex functions while verifying build and tests stay green.",
       prompt: "Identify the most complex module and perform a minimal safe refactor while keeping build and tests green.",
     },
@@ -1103,9 +1189,8 @@ const EN: UiStrings = {
   snapshotInitGit: "Initialize Git",
   snapshotLimitedHint:
     "Broad or home directory detected: tracking top-level & @-attached files only. Open a specific project folder for full recursive review.",
-  codeNoFolderTitle: "No project folder selected",
-  codeNoFolderDesc:
-    "Open a project folder to inspect files, run Review diffs (even without Git), use the built-in terminal, and store plans & artifacts scoped to that workspace.",
+  codeNoFolderTitle: "Open a project",
+  codeNoFolderDesc: "Choose a folder to see your files, terminal and changes in one place.",
   codeSaveArtifact: "Save to Artifacts",
   codeSavedArtifact: "Saved to Artifacts",
   codeWorkTrace: "Execution trace",
@@ -1157,14 +1242,16 @@ const EN: UiStrings = {
   slashTriggerTitle: "Open / slash commands",
 
   storeTitle: "Skills Store",
-  storeSubtitle: (count, repo) => `${count} skills · GitHub: ${repo}`,
+  storePlugins: "Plugins",
+  storeTopics: "Categories", storeTarget: "Install location", storeConfirmRemoval: (name) => `Remove the “${name}” skill?`,
+  storeSubtitle: (count, repo) => `GitHub · ${repo} · ${count}`,
   storeFeaturedBadge: "Recommended Skill",
   storeSearchPlaceholder: "Search skills, tags, and themes...",
   storeAllCategories: "All themes",
   storeInstalledFilter: "Installed",
-  storeScopeGlobal: "Global (~/.agents)",
-  storeScopeRepo: "Repository (.agents)",
-  storeInstall: "Download",
+  storeScopeGlobal: "Global",
+  storeScopeRepo: "Repository",
+  storeInstall: "Install",
   storeInstalling: "Downloading...",
   storeInstalled: "Installed",
   storeUpdate: "Update",
@@ -1175,13 +1262,13 @@ const EN: UiStrings = {
   storeRetry: "Retry",
   storeEmptyMatch: "No skills match your filter.",
   storeFilesCount: (n) => `${n} ${n === 1 ? "file" : "files"}`,
-  storeOpenStore: "Skills Store",
+  storeOpenStore: "Store",
   storeRegistryRepoLabel: "Skills Store GitHub Repository (owner/repo)",
   storePreviewLoading: "Loading SKILL.md from GitHub...",
   storePreviewFilesTitle: "Bundled files",
   storeInstalledIn: (scope) => (scope === "repo" ? "In current repo (.agents/skills)" : "Global (~/.agents/skills)"),
 
-  settingsTitle: "XaLL Desktop Settings",
+  settingsTitle: "Tavi Desktop Settings",
   tabAppearance: "Appearance",
   tabApi: "API & Providers",
   tabMcp: "Local MCP",
@@ -1189,30 +1276,20 @@ const EN: UiStrings = {
   languageHeading: "Interface language",
   languageHint: "Applies immediately across all tabs and menus.",
   themeHeading: "Color theme",
-  themeHint: "Palettes tuned for long reading sessions without glare or halation.",
+  reduceMotion: "Reduce motion",
+  reduceMotionHint: "Stops logo animations, card motion and transitions. System motion limits always apply.",
+  themeHint: "You can also switch between light and dark in the title bar.",
   themes: {
-    "warm-charcoal": {
-      name: "Warm Charcoal",
-      desc: "Warm dark charcoal & muted mineral teal",
-    },
-    "linear-graphite": {
-      name: "Linear Graphite",
-      desc: "Pure neutral graphite with whisper-thin hairlines",
-    },
-    "warm-paper": {
-      name: "Warm Paper (Light)",
-      desc: "Soft alabaster daylight canvas & warm ink",
-    },
-    system: {
-      name: "System",
-      desc: "Automatically follows OS light or dark preference",
-    },
+    "warm-charcoal": { name: "Dark", desc: "Charcoal with warm apricot accents" },
+    "linear-graphite": { name: "Mineral", desc: "Neutral dark with mint accents" },
+    "warm-paper": { name: "Apricot Paper", desc: "Light theme with warm ink" },
+    system: { name: "System", desc: "Follow device appearance" },
   },
-  apiUrlLabel: "XaLL API Gateway URL",
+  apiUrlLabel: "Tavi API Gateway URL",
   apiKeyPathLabel: "Local API Key File (read in Electron main process only)",
   defaultModelLabel: "Default Model",
   defaultEffortLabel: "Default Effort",
-  saveApiSettings: "Save XaLL API settings",
+  saveApiSettings: "Save Tavi API settings",
   externalApisHeading: "Third-Party API Providers",
   externalApisHint:
     "Connect OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Groq, or any OpenAI-compatible gateway. Keys stay in the Electron main process (mode 0600) and appear in both Chat and Code.",
@@ -1261,14 +1338,20 @@ const EN: UiStrings = {
   mcpArgsPlaceholder: "Arguments separated by spaces (e.g. -y @modelcontextprotocol/server-filesystem ~/projects)",
   addAndConnect: "Add & connect",
   quickEntryIntro: "Wayland compositors restrict global key grabbing by apps. Bind a native Niri shortcut to summon Quick Entry instantaneously:",
-  quickEntryHint: "Press Enter inside Quick Entry to promote your prompt straight into a new streaming XaLL chat, or Esc to hide it.",
+  quickEntryHint: "Press Enter inside Quick Entry to promote your prompt straight into a new streaming Tavi chat, or Esc to hide it.",
 
-  quickPlaceholder: "Ask XaLL anything...",
+  quickPlaceholder: "Ask Tavi anything…",
   quickFooterHint: "Enter to ask · Esc to dismiss",
-  quickOpenAction: "Open in XaLL Desktop",
+  quickOpenAction: "Open in Tavi Desktop",
 
   tabCompare: "Compare",
   tabModels: "Models",
+  map: {
+    title: "Chat map", branch: "Branches", point: "Step", current: "Current branch",
+    center: "Center on current message", jump: "Go to message", fresh: "New branch",
+    question: "You", response: "Response", zoomIn: "Zoom in", zoomOut: "Zoom out",
+    tip: "Select an answer to continue the conversation in a new branch.",
+  },
   branchBadge: "Branch",
   forkFromHere: "Fork",
   forkFromHereHint: "Branch a new chat thread from this message",
@@ -1279,14 +1362,21 @@ const EN: UiStrings = {
   ragFolderImported: (added, skipped) => `Indexed ${added} files (${skipped} skipped)`,
   ragTestPlaceholder: "Test BM25 retrieval against project knowledge...",
   ragTestButton: "Search",
-  modelsTitle: "Xall-AI Models & Hardware",
-  modelsSubtitle: "Live GPU/VRAM telemetry, zero-telemetry network audit, and 1-click verified Hugging Face GGUF downloads.",
+  modelsTitle: "Models",
+  modelsSubtitle: "Local GGUF files and the Aperfold catalog. Downloads are verified with SHA-256.",
+  library: {
+    all: "All", installed: "On device", transfers: "Downloads", empty: "No models in this section yet.",
+    estimates: "Catalog estimate", details: "Details", requirements: "Requirements", noData: "No data",
+    command: "Copy command", copyFailed: "Could not copy",
+    updateAvailable: "Update available", installUpdate: "Get latest version",
+    previousLabel: "Previous release", previousRelease: "A previous version is installed. The new file will be saved alongside it.",
+  },
   gpuUnavailable: "No discrete GPU detected",
-  networkAuditTitle: "Privacy Network Audit",
+  networkAuditTitle: "Network requests",
   zeroCloudBadge: "0 bytes to cloud",
   cloudRequestsCount: (n) => `Cloud: ${n} req`,
   localRequestsLabel: "Local",
-  registryRequestsLabel: "Registries (HF/GH)",
+  registryRequestsLabel: "Registries",
   cloudRequestsLabel: "Cloud",
   inspectLog: "Inspect log",
   hideLog: "Hide",
@@ -1301,14 +1391,18 @@ const EN: UiStrings = {
   deleteModel: "Delete",
   verifyingSha256: "Verifying SHA-256...",
   downloadError: "Download failed",
-  compareTitle: "Local Arena — Side-by-Side Compare",
-  compareSubtitle: "Run the same prompt across two models side-by-side and compare output quality, tok/s, and TTFT.",
-  compareModeSequential: "Sequential (single-GPU safe)",
-  compareModeParallel: "Parallel stream",
-  compareQueued: "GPU queued",
-  compareQueuedHint: "Waiting for local GPU slot after Model A completes...",
-  compareEmptySlot: "Enter a prompt below to compare both models.",
-  comparePlaceholder: "Compare two models side-by-side (Enter to run, Shift+Enter for newline)...",
+  arena: {
+    blind: "Blind mode", blindHint: "Shuffle the models and hide names and speed until you pick an answer.",
+    reveal: "Reveal models", pick: "Pick this answer", chosen: "Your pick", hidden: "Answer",
+    reset: "New round", swap: "Swap models", failed: "Could not get a response",
+    paused: "Stopped", revealHint: "Pick an answer or reveal the names without voting.",
+  },
+  compareTitle: "Arena",
+  compareSubtitle: "One prompt, two models. Continue with your preferred answer in chat.",
+  compareModeSequential: "Sequential", compareModeParallel: "Parallel",
+  compareQueued: "Queued", compareQueuedHint: "Waiting for the local GPU to become available.",
+  compareEmptySlot: "Answer will appear here",
+  comparePlaceholder: "Ask both models the same question…",
   runCompare: "Compare",
   continueWithWinner: "Continue in Chat",
 
@@ -1317,11 +1411,11 @@ const EN: UiStrings = {
   agentsMdMissing: "Create AGENTS.md",
   agentsMdEditorTitle: "Project Memory — AGENTS.md",
   agentsMdRepoTab: "Workspace (AGENTS.md)",
-  agentsMdGlobalTab: "Global (~/.config/xall/AGENTS.md)",
+  agentsMdGlobalTab: "Global (~/.config/tavi/AGENTS.md)",
   agentsMdGenerateBtn: "Generate (/init)",
   agentsMdSaveBtn: "Save",
   agentsMdSavedNotice: "Saved",
-  agentsMdHint: "Instructions in AGENTS.md are injected automatically into new XaLL Code sessions.",
+  agentsMdHint: "Instructions in AGENTS.md are injected automatically into new Tavi Code sessions.",
   permissionModeLabel: "Permissions",
   permissionLabels: {
     "read-only": "Read-Only",
@@ -1354,7 +1448,7 @@ const EN: UiStrings = {
   automationsCreateTitle: "New automation",
   automationsNamePlaceholder: "Name (e.g. Hourly test check)",
   automationsPromptPlaceholder: "Agent prompt or shell command...",
-  automationsKindAgent: "XaLL Code Agent",
+  automationsKindAgent: "Tavi Code Agent",
   automationsKindShell: "Shell Command",
   automationsIntervalLabel: "Interval",
   automationsAddBtn: "Create",

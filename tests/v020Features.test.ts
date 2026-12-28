@@ -3,9 +3,9 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseNvidiaSmiCsv, recommendModelFits } from "../electron/hardwareTelemetry";
-import { isAllowedModelDownloadHost, ModelDownloadManager } from "../electron/modelManager";
+import { isAllowedModelDownloadHost, ModelDownloadManager, OFFICIAL_TAVI_MODELS } from "../electron/modelManager";
 import { classifyAuditScope, NetworkAuditLog } from "../electron/networkAudit";
 import { buildRagContextBlock, importProjectFolder, searchProjectKnowledge, tokenizeForRag } from "../electron/ragIndex";
 import { DesktopStore } from "../electron/store";
@@ -47,14 +47,14 @@ describe("hardwareTelemetry", () => {
 
   it("recommends accurate fits across 6GB/16GB and 8GB/32GB hardware tiers", () => {
     const lowTier = recommendModelFits(6, 16);
-    expect(lowTier["xallmi-hom"].badge).toBe("ideal");
-    expect(lowTier["xallbi-com"].badge).toBe("insufficient");
+    expect(lowTier["xallmi-lem"].badge).toBe("tight");
+    expect(lowTier["xallbi-nam"].badge).toBe("insufficient");
     expect(lowTier["xallbi-ion"].badge).toBe("insufficient");
 
     const midTier = recommendModelFits(8, 32);
-    expect(midTier["xallmi-hom"].badge).toBe("ideal");
+    expect(Object.keys(midTier).sort()).toEqual(["xallbi-ion", "xallbi-nam", "xallmi-lem"]);
     expect(midTier["xallmi-lem"].badge).toBe("hybrid");
-    expect(midTier["xallbi-com"].badge).toBe("cpu-moe");
+    expect(midTier["xallbi-nam"].badge).toBe("ideal");
     expect(midTier["xallbi-ion"].badge).toBe("cpu-moe");
 
     const highTier = recommendModelFits(16, 64);
@@ -65,7 +65,7 @@ describe("hardwareTelemetry", () => {
 describe("networkAudit", () => {
   it("classifies local, registry, and cloud requests accurately", () => {
     expect(classifyAuditScope("http://127.0.0.1:8787/v1/messages")).toBe("local");
-    expect(classifyAuditScope("https://huggingface.co/Xall-AI/XaLLmi-HoM-9B-GGUF")).toBe("registry");
+    expect(classifyAuditScope("https://huggingface.co/Aperfold/Fimno-1-9B-GGUF")).toBe("registry");
     expect(classifyAuditScope("https://api.openai.com/v1/chat/completions")).toBe("cloud");
 
     const log = new NetworkAuditLog(10);
@@ -90,8 +90,170 @@ describe("modelManager", () => {
     expect(isAllowedModelDownloadHost("169.254.169.254")).toBe(false);
   });
 
+  it.each([
+    [0, "xallbi-nam-73b.gguf"],
+    [1, "xallbi-ion-IQ4_XS.gguf"],
+    [2, "xallmi-lem-Q4_K_M.gguf"],
+  ] as const)("reuses an existing GGUF without downloading or renaming it (%s)", async (index, filename) => {
+    const item = { ...OFFICIAL_TAVI_MODELS[index], releaseInfo: undefined, sizeBytes: 4 };
+    const dir = makeTempDir("tavi-models-");
+    const original = path.join(dir, filename);
+    const current = path.join(dir, item.filename);
+    fs.writeFileSync(original, "GGUF");
+    const mgr = new ModelDownloadManager({ catalog: [item] });
+    const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected download"));
+    try {
+      const status = mgr.listStatuses(dir)[0];
+      expect(status.installed).toBe(true);
+      expect(status.localPath).toBe(original);
+      expect(status.llamaCmd).toContain(filename);
+      expect(await mgr.startDownload(item.id, dir, () => {})).toMatchObject({ status: "done", localPath: original });
+      expect(network).not.toHaveBeenCalled();
+      expect(fs.existsSync(current)).toBe(false);
+      fs.writeFileSync(current, "GGUF");
+      expect(mgr.listStatuses(dir)[0].localPath).toBe(current);
+      expect(mgr.deleteModel(item.id, dir, original)).toBe(false);
+      expect(fs.existsSync(current)).toBe(true);
+      expect(mgr.deleteModel(item.id, dir)).toBe(true);
+      expect(fs.existsSync(original)).toBe(true);
+      expect(mgr.listStatuses(dir)[0].localPath).toBe(original);
+      expect(mgr.deleteModel(item.id, dir)).toBe(true);
+      expect(fs.existsSync(original)).toBe(false);
+    } finally {
+      network.mockRestore();
+    }
+  });
+
+  function releaseFixture(previous: string, current: string): ModelCatalogItem {
+    const hash = (data: string) => crypto.createHash("sha256").update(data).digest("hex");
+    return {
+      ...OFFICIAL_TAVI_MODELS[0],
+      sizeBytes: current.length,
+      sha256: hash(current),
+      releaseInfo: {
+        headerOffset: 0,
+        headerSha256: hash(current.slice(0, 1024)),
+        previousHeaderSha256: hash(previous.slice(0, 1024)),
+        previousSha256: hash(previous),
+        previousSizeBytes: previous.length,
+      },
+    };
+  }
+
+  it.each([
+    ["thread-1-73b.gguf", "GGU1"],
+    ["xallbi-nam-73b.gguf", "GGU1"],
+    ["thread-1-73b.gguf", "GGU1-older"],
+  ])("keeps a previous release at %s (%s) usable during and after an update", async (filename, old) => {
+    const item = releaseFixture(old, "GGU2");
+    const mgr = new ModelDownloadManager({ catalog: [item] });
+    const dir = makeTempDir("tavi-models-");
+    const previous = path.join(dir, filename);
+    fs.writeFileSync(previous, old);
+    const parts = [
+      previous + ".part",
+      path.join(dir, item.filename + ".part"),
+      path.join(dir, item.filename + "." + item.releaseInfo!.previousSha256 + ".part"),
+    ];
+    for (const part of parts) fs.writeFileSync(part, "GG");
+    const network = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("GGU2"));
+    try {
+      expect(mgr.listStatuses(dir)[0]).toMatchObject({
+        installed: true, previousRelease: true, localPath: previous, localSizeBytes: old.length, partialBytes: 0,
+        llamaCmd: expect.stringContaining(filename),
+      });
+      const result = await mgr.startDownload(item.id, dir, () => {});
+      expect(result.status).toBe("done");
+      expect(network.mock.calls[0][1]?.headers).not.toHaveProperty("Range");
+      expect(fs.readFileSync(previous, "utf8")).toBe(old);
+      for (const part of parts) expect(fs.readFileSync(part, "utf8")).toBe("GG");
+      expect(result.localPath).not.toBe(previous);
+      expect(fs.readFileSync(result.localPath!, "utf8")).toBe("GGU2");
+      const restarted = new ModelDownloadManager({ catalog: [item] });
+      expect(restarted.listStatuses(dir)[0]).toMatchObject({
+        installed: true, previousRelease: false, localPath: result.localPath,
+        llamaCmd: expect.stringContaining(path.basename(result.localPath!)),
+      });
+      expect((await restarted.startDownload(item.id, dir, () => {})).localPath).toBe(result.localPath);
+      expect(network).toHaveBeenCalledTimes(1);
+      expect(restarted.deleteModel(item.id, dir, result.localPath)).toBe(true);
+      expect(restarted.listStatuses(dir)[0].localPath).toBe(previous);
+    } finally {
+      network.mockRestore();
+    }
+  });
+
+  it("resumes only the partial for this SHA-256, validating Content-Range", async () => {
+    const dir = makeTempDir("tavi-models-");
+    const item = releaseFixture("GGU1", "GGU2");
+    const mgr = new ModelDownloadManager({ catalog: [item] });
+    const partial = path.join(dir, item.filename + "." + item.sha256 + ".part");
+    fs.writeFileSync(partial, "GG");
+    const network = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("U1", { status: 206, headers: { "Content-Range": "bytes 1-2/4" } }))
+      .mockResolvedValueOnce(new Response("U2", { status: 206, headers: { "Content-Range": "bytes 2-3/4" } }));
+    try {
+      expect(mgr.listStatuses(dir)[0].partialBytes).toBe(2);
+      expect((await mgr.startDownload(item.id, dir, () => {})).status).toBe("error");
+      expect(fs.readFileSync(partial, "utf8")).toBe("GG");
+      expect((await mgr.startDownload(item.id, dir, () => {})).status).toBe("done");
+      expect(network).toHaveBeenCalledWith(item.downloadUrl, expect.objectContaining({
+        headers: expect.objectContaining({ Range: "bytes=2-" }),
+      }));
+      expect(fs.existsSync(partial)).toBe(false);
+      expect(fs.readFileSync(path.join(dir, item.filename), "utf8")).toBe("GGU2");
+    } finally {
+      network.mockRestore();
+    }
+  });
+
+  it("leaves a resumable partial intact when the Hub points to a different release", async () => {
+    const dir = makeTempDir("tavi-models-");
+    const item = releaseFixture("GGU1", "GGU2");
+    const mgr = new ModelDownloadManager({ catalog: [item] });
+    const partial = path.join(dir, item.filename + "." + item.sha256 + ".part");
+    fs.writeFileSync(partial, "GG");
+    const network = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(null, {
+      status: 302,
+      headers: {
+        "x-linked-etag": `"${item.releaseInfo!.previousSha256}"`,
+        location: "https://cdn-lfs.hf.co/test",
+      },
+    })).mockRejectedValue(new Error("followed unexpected redirect"));
+    try {
+      const result = await mgr.startDownload(item.id, dir, () => {});
+      expect(result.status).toBe("error");
+      expect(network).toHaveBeenCalledTimes(1);
+      expect(fs.readFileSync(partial, "utf8")).toBe("GG");
+    } finally {
+      network.mockRestore();
+    }
+  });
+
+  it("does not overwrite an unrelated same-size file or accept a bad digest", async () => {
+    const dir = makeTempDir("tavi-models-");
+    const item = releaseFixture("GGU1", "GGU2");
+    const mgr = new ModelDownloadManager({ catalog: [item] });
+    const local = path.join(dir, item.filename);
+    fs.writeFileSync(local, "USER");
+    const network = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("GGU1"))
+      .mockResolvedValueOnce(new Response("GGU2"));
+    try {
+      expect(mgr.listStatuses(dir)[0].installed).toBe(false);
+      expect((await mgr.startDownload(item.id, dir, () => {})).error).toContain("SHA-256");
+      expect(fs.readFileSync(local, "utf8")).toBe("USER");
+      const result = await mgr.startDownload(item.id, dir, () => {});
+      expect(result.status).toBe("done");
+      expect(result.localPath).not.toBe(local);
+      expect(fs.readFileSync(local, "utf8")).toBe("USER");
+    } finally {
+      network.mockRestore();
+    }
+  });
+
   it("downloads, verifies SHA-256 atomically, and rejects corrupted payloads", async () => {
-    const payload = Buffer.from("XALL-GGUF-TEST-BINARY-PAYLOAD-1234567890");
+    const payload = Buffer.from("TAVI-GGUF-TEST-BINARY-PAYLOAD-1234567890");
     const goodSha = crypto.createHash("sha256").update(payload).digest("hex");
     let serveCorrupt = false;
 
@@ -105,14 +267,14 @@ describe("modelManager", () => {
     if (!addr || typeof addr === "string") throw new Error("Failed to bind mock server");
     const baseUrl = `http://127.0.0.1:${addr.port}/model.gguf`;
 
-    const dir = makeTempDir("xall-models-");
+    const dir = makeTempDir("tavi-models-");
     const catalog: ModelCatalogItem[] = [
       {
         id: "test-model",
         name: "Test Model",
         family: "9B",
         quantLabel: "Q4",
-        hfRepo: "Xall-AI/Test",
+        hfRepo: "Aperfold/Test",
         filename: "test-model.gguf",
         downloadUrl: baseUrl,
         sizeBytes: payload.length,
@@ -163,7 +325,7 @@ describe("ragIndex (local BM25 + folder import)", () => {
 
     const project: Project = {
       id: "prj_1",
-      name: "XaLL Docs",
+      name: "Tavi Docs",
       description: "",
       systemPrompt: "",
       ragEnabled: true,
@@ -216,13 +378,13 @@ describe("ragIndex (local BM25 + folder import)", () => {
   });
 
   it("imports a local folder safely while skipping node_modules and symlinks", async () => {
-    const root = makeTempDir("xall-rag-folder-");
+    const root = makeTempDir("tavi-rag-folder-");
     fs.mkdirSync(path.join(root, "docs"), { recursive: true });
     fs.mkdirSync(path.join(root, "node_modules", "pkg"), { recursive: true });
-    fs.writeFileSync(path.join(root, "docs", "guide.md"), "# Guide\nXaLLPack keeps 0% 2-bit weights.\n", "utf-8");
+    fs.writeFileSync(path.join(root, "docs", "guide.md"), "# Guide\nAperfold Pack keeps 0% 2-bit weights.\n", "utf-8");
     fs.writeFileSync(path.join(root, "node_modules", "pkg", "ignored.js"), "console.log('ignore');", "utf-8");
 
-    const outside = makeTempDir("xall-rag-outside-");
+    const outside = makeTempDir("tavi-rag-outside-");
     fs.writeFileSync(path.join(outside, "secret.txt"), "top secret", "utf-8");
     fs.symlinkSync(path.join(outside, "secret.txt"), path.join(root, "leak.txt"));
 
@@ -234,9 +396,9 @@ describe("ragIndex (local BM25 + folder import)", () => {
 
 describe("DesktopStore forkThread & promoteCompareWinner", () => {
   it("forks a conversation up to a chosen message without mutating the original", () => {
-    const dir = makeTempDir("xall-store-");
+    const dir = makeTempDir("tavi-store-");
     const store = new DesktopStore(path.join(dir, "state.json"));
-    const thr = store.createThread({ title: "Main chat", model: "xallmi-hom" });
+    const thr = store.createThread({ title: "Main chat", model: "xallmi-lem" });
     store.appendMessage(thr.id, { id: "m1", role: "user", content: "First Q", createdAt: 1 });
     store.appendMessage(thr.id, { id: "m2", role: "assistant", content: "First A", createdAt: 2 });
     store.appendMessage(thr.id, { id: "m3", role: "user", content: "Second Q", createdAt: 3 });

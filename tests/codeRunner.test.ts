@@ -69,17 +69,17 @@ describe("codeRunner git diff parser and path guard", () => {
   });
 
   it("lists markdown artifacts from repo root and docs while ignoring node_modules", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xall-art-scan-"));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tavi-art-scan-"));
     tmpDirs.push(dir);
     fs.writeFileSync(path.join(dir, "README.md"), "# Demo", "utf-8");
     fs.mkdirSync(path.join(dir, "docs"), { recursive: true });
-    fs.writeFileSync(path.join(dir, "docs", "xall_overview_plan.md"), "# Plan", "utf-8");
+    fs.writeFileSync(path.join(dir, "docs", "tavi_overview_plan.md"), "# Plan", "utf-8");
     fs.mkdirSync(path.join(dir, "node_modules", "pkg"), { recursive: true });
     fs.writeFileSync(path.join(dir, "node_modules", "pkg", "README.md"), "ignore", "utf-8");
 
     const found = listRepoMarkdownArtifacts(dir);
-    expect(found.map((f) => f.relPath).sort()).toEqual(["README.md", "docs/xall_overview_plan.md"]);
-    expect(found.find((f) => f.relPath === "docs/xall_overview_plan.md")?.title).toBe("Xall Overview Plan");
+    expect(found.map((f) => f.relPath).sort()).toEqual(["README.md", "docs/tavi_overview_plan.md"]);
+    expect(found.find((f) => f.relPath === "docs/tavi_overview_plan.md")?.title).toBe("Tavi Overview Plan");
   });
 
   it("streams stdout and exit code from ShellTaskRunner", async () => {
@@ -89,7 +89,7 @@ describe("codeRunner git diff parser and path guard", () => {
       runner.startCommand({
         taskId: "t1",
         dir: os.tmpdir(),
-        command: "printf 'hello-xall-terminal'",
+        command: "printf 'hello-tavi-terminal'",
         onEvent: (ev) => {
           if (ev.type === "stdout" && ev.chunk) chunks.push(ev.chunk);
           if (ev.type === "exit") resolve(ev.exitCode ?? -1);
@@ -97,7 +97,7 @@ describe("codeRunner git diff parser and path guard", () => {
       });
     });
     expect(exitCode).toBe(0);
-    expect(chunks.join("")).toBe("hello-xall-terminal");
+    expect(chunks.join("")).toBe("hello-tavi-terminal");
   });
 
   it("parses YAML skill frontmatter and scans global + repo skills safely", () => {
@@ -107,8 +107,8 @@ describe("codeRunner git diff parser and path guard", () => {
     );
     expect(parsed).toEqual({ name: "skill-router", description: "First line second line." });
 
-    const globalDir = fs.mkdtempSync(path.join(os.tmpdir(), "xall-skills-global-"));
-    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "xall-skills-repo-"));
+    const globalDir = fs.mkdtempSync(path.join(os.tmpdir(), "tavi-skills-global-"));
+    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "tavi-skills-repo-"));
     tmpDirs.push(globalDir, repoDir);
 
     fs.mkdirSync(path.join(globalDir, "alpha-skill"), { recursive: true });
@@ -142,7 +142,7 @@ describe("codeRunner git diff parser and path guard", () => {
     expect(u.diff).toContain("+const b = 3;");
     expect(u.diff).toContain("+const c = 4;");
 
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xall-nongit-"));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tavi-nongit-"));
     tmpDirs.push(dir);
     fs.writeFileSync(path.join(dir, "main.py"), "x = 1\ny = 2\n", "utf-8");
 
@@ -185,7 +185,7 @@ describe("codeRunner git diff parser and path guard", () => {
     expect(homeInit.ok).toBe(false);
 
     // Fresh git init (0 commits / unborn HEAD) + untracked text file gets real +line diff
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xall-unborn-git-"));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tavi-unborn-git-"));
     tmpDirs.push(dir);
     const tracker = new WorkspaceSnapshotTracker();
     expect((await initWorkspaceGit(dir, tracker)).ok).toBe(true);
@@ -206,7 +206,7 @@ describe("codeRunner git diff parser and path guard", () => {
     expect(normalizeCodeModelSpec("xall/xallmi-lem")).toBe("xall-turbo/xallmi-lem:latest");
     expect(normalizeCodeModelSpec("xall/xallbi-ion")).toBe("xall-turbo/xallbi-ion:latest");
     expect(normalizeCodeModelSpec("ollama/xallmi-lem#high")).toBe("ollama/xallmi-lem:latest#high");
-    expect(normalizeCodeModelSpec("")).toBe("xall-turbo/xallmi-lem:latest");
+    expect(normalizeCodeModelSpec("")).toBe("tavi-turbo/xallmi-lem:latest");
     expect(normalizeCodeModelSpec("openai/gpt-5")).toBe("openai/gpt-5");
 
     expect(stripAnsiOutput("\u001b[91m\u001b[1mError: \u001b[0mModel unavailable")).toBe(
@@ -217,7 +217,7 @@ describe("codeRunner git diff parser and path guard", () => {
     );
   });
 
-  it("parses xall run --format json NDJSON lines into reasoning, tool, answer, error, and stdout fallback", () => {
+  it("parses tavi run --format json NDJSON lines into reasoning, tool, answer, error, and stdout fallback", () => {
     const rEv = parseCodeRunJsonLine(
       JSON.stringify({
         type: "reasoning",
@@ -238,7 +238,7 @@ describe("codeRunner git diff parser and path guard", () => {
           state: {
             status: "completed",
             input: { path: "package.json" },
-            output: "name: xall-desktop",
+            output: "name: tavi-desktop",
             title: "read",
             time: { start: 2000, end: 2040 },
           },
@@ -282,9 +282,9 @@ describe("codeRunner git diff parser and path guard", () => {
   });
 
   it("promotes final reasoning chunk to answer when CLI exits 0 without text or tool events", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xall-runner-promo-"));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tavi-runner-promo-"));
     tmpDirs.push(dir);
-    const fakeBin = path.join(dir, "fake-xall.sh");
+    const fakeBin = path.join(dir, "fake-tavi.sh");
     fs.writeFileSync(
       fakeBin,
       [
@@ -296,8 +296,8 @@ describe("codeRunner git diff parser and path guard", () => {
       { mode: 0o755 },
     );
 
-    const prevBin = process.env.XALL_BIN;
-    process.env.XALL_BIN = fakeBin;
+    const prevBin = process.env.TAVI_BIN;
+    process.env.TAVI_BIN = fakeBin;
     try {
       const runner = new CodeAgentRunner();
       const events: Array<{ type: string; chunk?: string; exitCode?: number }> = [];
@@ -323,15 +323,15 @@ describe("codeRunner git diff parser and path guard", () => {
       expect(events[answerIdx].chunk).toBe("Привет! Готов помочь с кодом.");
       expect(events[exitIdx].exitCode).toBe(0);
     } finally {
-      if (prevBin === undefined) delete process.env.XALL_BIN;
-      else process.env.XALL_BIN = prevBin;
+      if (prevBin === undefined) delete process.env.TAVI_BIN;
+      else process.env.TAVI_BIN = prevBin;
     }
   });
 
   it("never leaks internal chain-of-thought monologue into answer when CLI stops mid-thought", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xall-runner-cot-"));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tavi-runner-cot-"));
     tmpDirs.push(dir);
-    const fakeBin = path.join(dir, "fake-xall-cot.sh");
+    const fakeBin = path.join(dir, "fake-tavi-cot.sh");
     fs.writeFileSync(
       fakeBin,
       [
@@ -343,8 +343,8 @@ describe("codeRunner git diff parser and path guard", () => {
       { mode: 0o755 },
     );
 
-    const prevBin = process.env.XALL_BIN;
-    process.env.XALL_BIN = fakeBin;
+    const prevBin = process.env.TAVI_BIN;
+    process.env.TAVI_BIN = fakeBin;
     try {
       const runner = new CodeAgentRunner();
       const events: Array<{ type: string; chunk?: string }> = [];
@@ -365,8 +365,8 @@ describe("codeRunner git diff parser and path guard", () => {
       expect(events.some((e) => e.type === "reasoning")).toBe(true);
       expect(events.some((e) => e.type === "answer")).toBe(false);
     } finally {
-      if (prevBin === undefined) delete process.env.XALL_BIN;
-      else process.env.XALL_BIN = prevBin;
+      if (prevBin === undefined) delete process.env.TAVI_BIN;
+      else process.env.TAVI_BIN = prevBin;
     }
   });
 });

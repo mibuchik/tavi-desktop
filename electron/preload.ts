@@ -10,10 +10,20 @@ import type {
   ModelDownloadProgress,
   ShellTaskEvent,
   StreamEvent,
-  XaLLDesktopBridge,
+  TaviDesktopBridge,
 } from "../src/lib/types";
 
-const bridge: Omit<XaLLDesktopBridge, "promoteQuickPrompt" | "closeQuickWindow"> = {
+const bridge: Omit<TaviDesktopBridge, "promoteQuickPrompt" | "closeQuickWindow"> = {
+  plugins: {
+    browse: (vendor, refresh) => ipcRenderer.invoke("plugins:browse", vendor, refresh),
+    installed: () => ipcRenderer.invoke("plugins:installed"),
+    preview: (id, from) => ipcRenderer.invoke("plugins:preview", id, from),
+    pickFolder: () => ipcRenderer.invoke("plugins:pick-folder"),
+    install: (receipt) => ipcRenderer.invoke("plugins:install", receipt),
+    change: (id, digest, action) => ipcRenderer.invoke("plugins:change", id, digest, action),
+    server: (id, digest, name, action) => ipcRenderer.invoke("plugins:server", id, digest, name, action),
+    call: (id, digest, name, tool, input) => ipcRenderer.invoke("plugins:call", id, digest, name, tool, input),
+  },
   getInitialState: () => ipcRenderer.invoke("app:get-initial-state"),
   getApiHealth: () => ipcRenderer.invoke("app:get-api-health"),
   saveSettings: (patch: Partial<AppSettings>) => ipcRenderer.invoke("app:save-settings", patch),
@@ -152,4 +162,4 @@ const bridge: Omit<XaLLDesktopBridge, "promoteQuickPrompt" | "closeQuickWindow">
   windowControl: (action) => ipcRenderer.invoke("window:control", action),
 };
 
-contextBridge.exposeInMainWorld("xallDesktop", bridge);
+contextBridge.exposeInMainWorld("taviDesktop", bridge);

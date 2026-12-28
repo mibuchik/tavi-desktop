@@ -40,12 +40,7 @@ import type {
 import { buildEffortSelectOptions, buildModelSelectOptions } from "./Composer";
 import { SelectMenu, type SelectOption } from "./SelectMenu";
 
-const THEME_SWATCHES: Array<{ id: AppTheme; bg: string; dot: string }> = [
-  { id: "warm-charcoal", bg: "#1f1e1c", dot: "#6db5be" },
-  { id: "linear-graphite", bg: "#121315", dot: "#6db5be" },
-  { id: "warm-paper", bg: "#f5f3ee", dot: "#2c7a84" },
-  { id: "system", bg: "linear-gradient(135deg, #1f1e1c 50%, #f5f3ee 50%)", dot: "#6db5be" },
-];
+const THEME_SWATCHES: AppTheme[] = ["warm-charcoal", "warm-paper", "linear-graphite", "system"];
 
 const LANGUAGES: Array<{ id: AppLanguage; label: string; sub: string }> = [
   { id: "ru", label: "Русский", sub: "Интерфейс на русском языке" },
@@ -94,7 +89,7 @@ export function SettingsDialog({
   const [defaultModel, setDefaultModel] = useState(settings.defaultModel);
   const [defaultEffort, setDefaultEffort] = useState<EffortLevel>(settings.defaultEffort);
   const [skillsRegistryRepo, setSkillsRegistryRepo] = useState(
-    settings.skillsRegistryRepo || "mibuchik/xall-skills",
+    settings.skillsRegistryRepo || "mibuchik/tavi-skills",
   );
 
   // Third-party API provider form state
@@ -157,8 +152,8 @@ export function SettingsDialog({
     setKeyPath(settings.keyPath);
     setDefaultModel(settings.defaultModel);
     setDefaultEffort(settings.defaultEffort);
-    setSkillsRegistryRepo(settings.skillsRegistryRepo || "mibuchik/xall-skills");
-  }, [settings]);
+    setSkillsRegistryRepo(settings.skillsRegistryRepo || "mibuchik/tavi-skills");
+  }, [settings.apiUrl, settings.keyPath, settings.defaultModel, settings.defaultEffort, settings.skillsRegistryRepo, open]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -218,7 +213,7 @@ export function SettingsDialog({
         keyPath: keyPath.trim(),
         defaultModel,
         defaultEffort,
-        skillsRegistryRepo: skillsRegistryRepo.trim() || "mibuchik/xall-skills",
+        skillsRegistryRepo: skillsRegistryRepo.trim() || "mibuchik/tavi-skills",
       });
       dialogRef.current?.close("saved");
     } catch (error) {
@@ -378,12 +373,12 @@ export function SettingsDialog({
   return (
     <dialog
       ref={dialogRef}
-      className="xall-dialog"
+      className="tavi-dialog settings-dialog"
       closedby="any"
-      aria-labelledby="xall-settings-title"
+      aria-labelledby="tavi-settings-title"
     >
       <div className="dialog-head">
-        <h2 id="xall-settings-title">{t.settingsTitle}</h2>
+        <h2 id="tavi-settings-title">{t.settingsTitle}</h2>
         <form method="dialog">
           <button
             type="submit"
@@ -397,50 +392,31 @@ export function SettingsDialog({
         </form>
       </div>
 
-      <div className="dialog-tabs" role="tablist" aria-label={t.settingsTitle}>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "appearance"}
-          className={`btn-ghost ${tab === "appearance" ? "toggle-pill active" : ""}`}
-          onClick={() => setTab("appearance")}
-        >
-          <Palette size={13} />
-          {t.tabAppearance}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "api"}
-          className={`btn-ghost ${tab === "api" ? "toggle-pill active" : ""}`}
-          onClick={() => setTab("api")}
-        >
-          <Server size={13} />
-          {t.tabApi}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "mcp"}
-          className={`btn-ghost ${tab === "mcp" ? "toggle-pill active" : ""}`}
-          onClick={() => setTab("mcp")}
-        >
-          <Plug size={13} />
-          {t.tabMcp} ({mcpServers.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "quick"}
-          className={`btn-ghost ${tab === "quick" ? "toggle-pill active" : ""}`}
-          onClick={() => setTab("quick")}
-        >
-          <Terminal size={13} />
-          {t.tabQuick}
-        </button>
+      <div className="dialog-tabs" role="tablist" aria-label={t.settingsTitle}
+        onKeyDown={(event) => {
+          const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+          const index = tabs.indexOf(event.target as HTMLButtonElement);
+          if (index < 0 || event.nativeEvent.isComposing) return;
+          const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 :
+            event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length :
+            event.key === "ArrowRight" ? (index + 1) % tabs.length : -1;
+          if (next < 0) return;
+          event.preventDefault();
+          tabs[next].focus();
+          tabs[next].click();
+        }}>
+        {([
+          ["appearance", t.tabAppearance, Palette], ["api", t.tabApi, Server],
+          ["mcp", t.tabMcp + " (" + mcpServers.length + ")", Plug], ["quick", t.tabQuick, Terminal],
+        ] as const).map(([key, title, Icon]) => (
+          <button key={key} type="button" role="tab" aria-selected={tab === key} tabIndex={tab === key ? 0 : -1}
+            aria-controls="settings-panel" id={"settings-tab-" + key} className="btn-ghost" onClick={() => setTab(key)}>
+            <Icon size={15} />{title}
+          </button>
+        ))}
       </div>
-
-      <div className="dialog-body scroller">
+      <div className="dialog-body scroller" key={tab} id="settings-panel" role="tabpanel"
+        aria-labelledby={"settings-tab-" + tab}>
         <div key={tab} className="dialog-tab-stage">
         {tab === "appearance" ? (
           <>
@@ -454,6 +430,7 @@ export function SettingsDialog({
                 {LANGUAGES.map((lng) => (
                   <button
                     key={lng.id}
+                    aria-pressed={settings.language === lng.id}
                     type="button"
                     className={`theme-card ${settings.language === lng.id ? "active" : ""}`}
                     onClick={() => void onSaveSettings({ language: lng.id })}
@@ -471,17 +448,19 @@ export function SettingsDialog({
               <span className="field-label">{t.themeHeading}</span>
               <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{t.themeHint}</span>
               <div className="theme-grid">
-                {THEME_SWATCHES.map((swatch) => {
-                  const info = t.themes[swatch.id];
+                {THEME_SWATCHES.map((id) => {
+                  const info = t.themes[id];
                   return (
                     <button
-                      key={swatch.id}
+                      key={id}
+                      aria-pressed={settings.theme === id}
                       type="button"
-                      className={`theme-card ${settings.theme === swatch.id ? "active" : ""}`}
-                      onClick={() => void onSaveSettings({ theme: swatch.id })}
+                      className={`theme-card ${settings.theme === id ? "active" : ""}`}
+                      onClick={() => void onSaveSettings({ theme: id })}
                     >
-                      <span className="theme-swatch" style={{ background: swatch.bg }}>
-                        <span className="theme-swatch-dot" style={{ background: swatch.dot }} />
+                      <span className="theme-swatch" data-palette={id} aria-hidden>
+                        <span className="swatch-rail" />
+                        <span className="swatch-canvas"><i /><i /><span className="theme-swatch-dot" /></span>
                       </span>
                       <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
                         <strong style={{ fontSize: 13.5, fontWeight: 560 }}>{info.name}</strong>
@@ -494,6 +473,14 @@ export function SettingsDialog({
                 })}
               </div>
             </div>
+            <label className="motion-setting">
+              <span>
+                <span className="field-label">{t.reduceMotion}</span>
+                <small id="motion-description">{t.reduceMotionHint}</small>
+              </span>
+              <input type="checkbox" role="switch" aria-label={t.reduceMotion} aria-describedby="motion-description"
+                checked={!!settings.reduceMotion} onChange={(event) => void onSaveSettings({ reduceMotion: event.target.checked })} />
+            </label>
           </>
         ) : null}
 
@@ -816,7 +803,7 @@ export function SettingsDialog({
                 style={{ fontFamily: "var(--font-mono)", fontSize: 12.5 }}
                 value={skillsRegistryRepo}
                 onChange={(e) => setSkillsRegistryRepo(e.target.value)}
-                placeholder="mibuchik/xall-skills"
+                placeholder="mibuchik/tavi-skills"
               />
             </div>
 
@@ -868,14 +855,14 @@ export function SettingsDialog({
               <div style={{ fontSize: 13, color: "var(--text-muted)" }}>{t.noMcpServers}</div>
             ) : (
               mcpServers.map((srv) => (
-                <div key={srv.name} className="mcp-row">
+                <div key={(srv.pluginId ? "plugin:" : "manual:") + srv.name} className="mcp-row">
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                       <span className={`health-dot ${srv.connected ? "ok" : srv.disabled ? "warn" : "err"}`} />
                       <strong>{srv.name}</strong>
                       <span className="chip">{t.mcpToolsCount(srv.tools.length)}</span>
                     </div>
-                    <div style={{ display: "flex", gap: 6 }}>
+                    {srv.pluginId ? <span className="chip">{t.tabStore} · {t.storePlugins}</span> : <div style={{ display: "flex", gap: 6 }}>
                       <button
                         type="button"
                         className="btn-secondary"
@@ -895,7 +882,7 @@ export function SettingsDialog({
                       >
                         <Trash2 size={14} />
                       </button>
-                    </div>
+                    </div>}
                   </div>
                   <div style={{ fontFamily: "var(--font-mono)", fontSize: 12, color: "var(--text-muted)" }}>
                     {srv.command} {srv.args.join(" ")}
@@ -964,7 +951,7 @@ export function SettingsDialog({
             >
               <code>{`// ~/.config/niri/config.kdl
 binds {
-    Alt+Space { spawn "xall-desktop" "--quick"; }
+    Alt+Space { spawn "tavi-desktop" "--quick"; }
 }`}</code>
             </pre>
             <p style={{ margin: 0, color: "var(--text-muted)", fontSize: 12.5 }}>

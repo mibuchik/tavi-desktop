@@ -35,7 +35,7 @@ it("exposes only the three Quick Entry operations from its preload", async () =>
   await import("../electron/preloadQuick");
   expect(electron.contextBridge.exposeInMainWorld).toHaveBeenCalledTimes(1);
   const [name, bridge] = electron.contextBridge.exposeInMainWorld.mock.calls[0];
-  expect(name).toBe("xallQuick");
+  expect(name).toBe("taviQuick");
   expect(Object.keys(bridge).sort()).toEqual(["close", "getAppearance", "submit"]);
   bridge.submit({ prompt: "hello", model: "xallmi-lem", effort: "high" });
   bridge.close();
@@ -46,7 +46,7 @@ it("exposes only the three Quick Entry operations from its preload", async () =>
 });
 
 it("only lets the main window initialize a registered desktop preview URL", () => {
-  const preview = "xall-artifact://preview/d29c226f-d701-4aec-9e1d-69068f465ef1";
+  const preview = "tavi-artifact://preview/d29c226f-d701-4aec-9e1d-69068f465ef1";
   const isRegistered = (url: string) => url === preview;
   const frame = { url: "about:blank", parent: mainFrame };
   const navigation = { url: preview, isMainFrame: false, frame, initiator: mainFrame };

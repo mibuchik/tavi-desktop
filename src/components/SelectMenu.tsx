@@ -10,6 +10,7 @@ export interface SelectOption<T extends string = string> {
 interface SelectMenuProps<T extends string = string> {
   value: T;
   options: Array<SelectOption<T>>;
+  fallbackLabel?: string;
   onChange: (value: T) => void;
   ariaLabel: string;
   prefix?: string;
@@ -29,6 +30,7 @@ interface SelectMenuProps<T extends string = string> {
 export function SelectMenu<T extends string = string>({
   value,
   options,
+  fallbackLabel,
   onChange,
   ariaLabel,
   prefix,
@@ -39,14 +41,14 @@ export function SelectMenu<T extends string = string>({
   defaultOpen = false,
 }: SelectMenuProps<T>) {
   const reactId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const popoverId = `xall-pop-${reactId}`;
-  const anchorName = `--xall-anc-${reactId}`;
+  const popoverId = `tavi-pop-${reactId}`;
+  const anchorName = `--tavi-anc-${reactId}`;
 
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [isOpen, setIsOpen] = useState(false);
 
-  const selected = options.find((o) => o.value === value) || options[0];
+  const selectedLabel = options.find((o) => o.value === value)?.label ?? fallbackLabel ?? options[0]?.label ?? value;
 
   useEffect(() => {
     const el = popoverRef.current;
@@ -128,6 +130,7 @@ export function SelectMenu<T extends string = string>({
         type="button"
         popoverTarget={popoverId}
         aria-label={ariaLabel}
+        title={ariaLabel + " · " + selectedLabel}
         aria-expanded={isOpen}
         aria-controls={popoverId}
         className={`select-trigger ${variant === "field" ? "field" : "ghost"} ${isOpen ? "open" : ""} ${className}`}
@@ -135,7 +138,7 @@ export function SelectMenu<T extends string = string>({
       >
         <span className="select-trigger-label">
           {prefix ? <span className="select-trigger-prefix">{prefix}: </span> : null}
-          {selected?.label ?? value}
+          {selectedLabel}
         </span>
         <ChevronDown size={13} className={`select-chevron ${isOpen ? "rotated" : ""}`} />
       </button>

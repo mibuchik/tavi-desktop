@@ -97,14 +97,14 @@ export function AgentsMdModal({
   return (
     <dialog
       ref={dialogRef}
-      className="xall-dialog agents-dialog"
+      className="tavi-dialog agents-dialog"
       closedby="any"
-      aria-labelledby="xall-agents-md-title"
+      aria-labelledby="tavi-agents-md-title"
     >
       <div className="dialog-head">
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <BookOpen size={16} color="var(--accent)" />
-          <h2 id="xall-agents-md-title">{t.agentsMdEditorTitle}</h2>
+          <h2 id="tavi-agents-md-title">{t.agentsMdEditorTitle}</h2>
         </div>
         <form method="dialog">
           <button type="submit" value="close" className="btn-ghost" aria-label={t.closeBtn}>
@@ -138,7 +138,7 @@ export function AgentsMdModal({
       <div className="agents-dialog-body">
         <div className="agents-dialog-meta">
           <span className="agents-path-label" title={scope === "repo" ? snapshot?.repoPath : snapshot?.globalPath}>
-            {scope === "repo" ? snapshot?.repoPath || "AGENTS.md" : snapshot?.globalPath || "~/.config/xall/AGENTS.md"}
+            {scope === "repo" ? snapshot?.repoPath || "AGENTS.md" : snapshot?.globalPath || "~/.config/tavi/AGENTS.md"}
           </span>
           {scope === "repo" && workspaceDir ? (
             <button

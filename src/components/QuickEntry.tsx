@@ -1,10 +1,10 @@
-import { ArrowUp } from "lucide-react";
-import { useState, type KeyboardEvent } from "react";
+import { ArrowUp, X } from "lucide-react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { UiStrings } from "../lib/i18n";
 import type { EffortLevel } from "../lib/types";
 import { buildEffortSelectOptions, buildModelSelectOptions } from "./Composer";
 import { SelectMenu } from "./SelectMenu";
-import { XaLLMark } from "./XaLLMark";
+import { AperfoldMark } from "./BrandMarks";
 
 interface QuickEntryProps {
   t: UiStrings;
@@ -19,6 +19,12 @@ export function QuickEntry({ t, defaultModel, defaultEffort, onPromote, onClose 
   const [model, setModel] = useState(defaultModel);
   const [effort, setEffort] = useState<EffortLevel>(defaultEffort);
 
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const focus = () => field.current?.focus();
+    window.addEventListener("focus", focus);
+    return () => window.removeEventListener("focus", focus);
+  }, []);
   const modelOptions = buildModelSelectOptions(t);
   const effortOptions = buildEffortSelectOptions(t);
 
@@ -30,20 +36,26 @@ export function QuickEntry({ t, defaultModel, defaultEffort, onPromote, onClose 
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "Enter") {
       e.preventDefault();
       submit();
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      onClose();
     }
   };
 
   return (
-    <div className="quick-shell">
+    <div className="quick-shell" onKeyDown={(event) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing && !document.querySelector(":popover-open")) {
+        event.preventDefault();
+        onClose();
+      }
+    }}>
+      <header><AperfoldMark size={26} /><strong>{t.appName}</strong><span>· Aperfold</span>
+        <button type="button" className="btn-ghost" title={t.closeBtn} aria-label={t.closeBtn} onClick={onClose}><X size={15}/></button>
+      </header>
       <div className="quick-input-row">
-        <XaLLMark size={24} />
         <input
+          ref={field}
           type="text"
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}

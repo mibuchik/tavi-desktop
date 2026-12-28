@@ -1,18 +1,9 @@
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
-  Columns2,
-  Cpu,
-  FolderKanban,
-  HardDrive,
-  MessageSquare,
-  Plus,
-  RefreshCw,
-  Search,
-  Settings,
-  ShieldCheck,
-  Store,
-  Terminal,
-  Trash2,
+  Cpu, MessageSquare, Plus, RefreshCw, Search, Settings, ShieldCheck,
+  SquareTerminal, Trash2, X,
 } from "lucide-react";
+import { destinations, displayName, folderName } from "../lib/workspace";
 import { formatShortModelBadge } from "../lib/externalProviders";
 import type { UiStrings } from "../lib/i18n";
 import type {
@@ -54,13 +45,6 @@ interface SidebarProps {
   mcpCount: number;
 }
 
-function shortFolderLabel(dir: string): string {
-  const clean = dir.replace(/\/+$/, "");
-  if (!clean) return "";
-  const parts = clean.split("/");
-  return parts[parts.length - 1] || clean;
-}
-
 export function Sidebar({
   t,
   activeTab,
@@ -89,319 +73,130 @@ export function Sidebar({
   mcpCount,
 }: SidebarProps) {
   const isCodeMode = activeTab === "code";
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filter = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (filterOpen) filter.current?.focus(); }, [filterOpen]);
+  useEffect(() => { onSearchChange(""); }, [isCodeMode, onSearchChange]);
+
   const projectMap = new Map(projects.map((p) => [p.id, p.name]));
   const query = searchQuery.trim().toLowerCase();
-  const visibleThreads = query
-    ? threads.filter((item) => {
-        const displayTitle = item.title === "New chat" ? t.newChat : item.title;
-        return displayTitle.toLowerCase().includes(query);
-      })
-    : threads;
-  const visibleCodeSessions = query
-    ? codeSessions.filter((item) => {
-        const displayTitle = item.title === "New code chat" ? t.newCodeChat : item.title;
-        const folder = shortFolderLabel(item.workspaceDir);
-        return (
-          displayTitle.toLowerCase().includes(query) || folder.toLowerCase().includes(query)
-        );
-      })
-    : codeSessions;
+  const entries = (isCodeMode
+    ? codeSessions.map((item) => ({
+        ...item, model: item.modelSpec, directory: folderName(item.workspaceDir),
+        running: item.runs.some((r) => r.status === "running"),
+      }))
+    : threads.map((item) => ({
+        ...item, directory: projectMap.get(item.projectId ?? ""), running: false,
+      })))
+    .filter((item) => !query || [
+      displayName(item.title, t), item.directory, item.model, formatShortModelBadge(item.model, externalProviders),
+    ].some((v) => v?.toLowerCase().includes(query)));
 
   const canCreate = isCodeMode ? canCreateNewCodeChat : canCreateNewChat;
-  const primaryNewLabel = isCodeMode ? t.newCodeChat : t.newChat;
-  const primaryAlreadyHint = isCodeMode ? t.alreadyInNewCodeChat : t.alreadyInNewChat;
-  const handlePrimaryNew = isCodeMode ? onNewCodeChat : onNewChat;
+  const newLabel = isCodeMode ? t.newCodeChat : t.newChat;
+  const filterLabel = isCodeMode ? t.filterCodeChats : t.filterChats;
+  const removeLabel = isCodeMode ? t.deleteCodeChat : t.deleteChat;
+  const ChatIcon = isCodeMode ? SquareTerminal : MessageSquare;
+  const dotClass = !health ? "warn" : health.gatewayReachable && health.upstreamReachable
+    ? "ok" : health.gatewayReachable ? "warn" : "err";
+  const status = !health ? t.checkingApi : dotClass === "ok" ? t.apiOnline
+    : dotClass === "warn" ? t.apiGatewayBusy : t.apiOffline;
 
-  const dotClass = !health
-    ? "warn"
-    : health.gatewayReachable && health.upstreamReachable
-      ? "ok"
-      : health.gatewayReachable
-        ? "warn"
-        : "err";
-
-  const statusText = !health
-    ? t.checkingApi
-    : health.gatewayReachable && health.upstreamReachable
-      ? t.apiOnline
-      : health.gatewayReachable
-        ? t.apiGatewayBusy
-        : t.apiOffline;
+  const gpu = hardware?.gpus[0];
+  const memory = gpu && gpu.totalMb > 0
+    ? { name: "VRAM", used: gpu.usedMb / 1024, total: gpu.totalMb / 1024 }
+    : hardware && hardware.ramTotalGb > 0
+      ? { name: "RAM", used: hardware.ramUsedGb, total: hardware.ramTotalGb } : null;
+  const usage = memory ? Math.max(0, Math.min(memory.used / memory.total, 1)) : 0;
+  const clearFilter = () => { onSearchChange(""); setFilterOpen(false); };
 
   return (
-    <aside className="sidebar" aria-label={t.workspaceNav}>
-      <button
-        type="button"
-        className="new-chat-btn"
-        onClick={handlePrimaryNew}
-        disabled={!canCreate}
-        title={canCreate ? `${primaryNewLabel} (Ctrl+N)` : primaryAlreadyHint}
-      >
-        <span className="new-chat-btn-left">
-          <span className="new-chat-icon">
-            <Plus size={15} strokeWidth={2.4} />
-          </span>
-          <span>{primaryNewLabel}</span>
-        </span>
-        <kbd className="kbd-hint">Ctrl+N</kbd>
+    <aside id="workspace-sidebar" className="sidebar" aria-label={t.workspaceNav}>
+      <button type="button" className="new-chat-btn"
+        onClick={isCodeMode ? onNewCodeChat : onNewChat} disabled={!canCreate}
+        title={canCreate ? newLabel + " (Ctrl+N)" : isCodeMode ? t.alreadyInNewCodeChat : t.alreadyInNewChat}
+        aria-label={newLabel} aria-keyshortcuts="Control+N Meta+N">
+        <Plus size={18} strokeWidth={2} aria-hidden />
+        <span>{newLabel}</span>
+        <kbd className="kbd-hint">Ctrl N</kbd>
       </button>
 
-      <div className="nav-tabs nav-tabs-six" role="tablist" aria-label={t.workspaceNav}>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "chat"}
-          className={`nav-tab ${activeTab === "chat" ? "active" : ""}`}
-          onClick={() => onSelectTab("chat")}
-        >
-          <MessageSquare size={14} />
-          {t.tabChat}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "compare"}
-          className={`nav-tab ${activeTab === "compare" ? "active" : ""}`}
-          onClick={() => onSelectTab("compare")}
-        >
-          <Columns2 size={14} />
-          {t.tabCompare}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "projects"}
-          className={`nav-tab ${activeTab === "projects" ? "active" : ""}`}
-          onClick={() => onSelectTab("projects")}
-        >
-          <FolderKanban size={14} />
-          {t.tabProjects}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "models"}
-          className={`nav-tab ${activeTab === "models" ? "active" : ""}`}
-          onClick={() => onSelectTab("models")}
-        >
-          <HardDrive size={14} />
-          {t.tabModels}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "code"}
-          className={`nav-tab ${activeTab === "code" ? "active" : ""}`}
-          onClick={() => onSelectTab("code")}
-        >
-          <Terminal size={14} />
-          {t.tabCode}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "store"}
-          className={`nav-tab ${activeTab === "store" ? "active" : ""}`}
-          onClick={() => onSelectTab("store")}
-        >
-          <Store size={14} />
-          {t.tabStore}
-        </button>
-      </div>
+      <nav className="workspace-nav" aria-label={t.workspaceNav}
+        style={{ "--slot": destinations.findIndex(({ id }) => id === activeTab), "--slots": destinations.length } as CSSProperties}>
+        {destinations.map(({ id, key, icon: Icon }) => (
+          <button key={id} type="button" className="nav-tab"
+            aria-current={activeTab === id ? "page" : undefined}
+            aria-label={t[key]} title={t[key]} onClick={() => onSelectTab(id)}>
+            <Icon size={17} strokeWidth={1.8} aria-hidden />
+            <span>{t[key]}</span>
+          </button>
+        ))}
+      </nav>
 
-      <div className="sidebar-search">
-        <Search size={14} />
-        <input
-          type="search"
-          value={searchQuery}
-          onChange={(e) => onSearchChange(e.target.value)}
-          placeholder={isCodeMode ? t.filterCodeChats : t.filterChats}
-          aria-label={isCodeMode ? t.filterCodeChats : t.filterChats}
-        />
-      </div>
-
-      <div className="sidebar-section-row">
-        <span className="sidebar-section-label">
-          {isCodeMode ? t.recentCodeChats : t.recentChats}
-        </span>
-        <button
-          type="button"
-          className="btn-ghost sidebar-mini-add"
-          onClick={handlePrimaryNew}
-          disabled={!canCreate}
-          title={canCreate ? `${primaryNewLabel} (Ctrl+N)` : primaryAlreadyHint}
-          aria-label={primaryNewLabel}
-        >
-          <Plus size={13} />
-        </button>
-      </div>
-
-      <div className="thread-list scroller">
-        {isCodeMode ? (
-          visibleCodeSessions.length === 0 ? (
-            <div style={{ padding: "12px 8px", fontSize: 12, color: "var(--text-muted)" }}>
-              {t.noMatchingCodeChats}
-            </div>
+      <div className="sidebar-history">
+        <div className="sidebar-section-row">
+          {filterOpen ? (
+            <input ref={filter} type="search" value={searchQuery} placeholder={filterLabel}
+              aria-label={filterLabel} onChange={(e) => onSearchChange(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Escape") clearFilter(); }} />
           ) : (
-            visibleCodeSessions.map((item) => {
-              const folder = shortFolderLabel(item.workspaceDir);
-              const displayTitle = item.title === "New code chat" ? t.newCodeChat : item.title;
-              const isRunning = item.runs.some((r) => r.status === "running");
-              return (
-                <div
-                  key={item.id}
-                  className={`thread-item ${item.id === activeCodeSessionId ? "active" : ""}`}
-                >
-                  <button
-                    type="button"
-                    className="thread-item-main"
-                    style={{ border: 0, background: "transparent", textAlign: "left", padding: 0 }}
-                    onClick={() => {
-                      onSelectTab("code");
-                      onSelectCodeSession(item.id);
-                    }}
-                  >
-                    <span className="thread-title" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                      {isRunning ? <span className="health-dot warn pulse-dot" /> : null}
-                      <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{displayTitle}</span>
-                    </span>
-                    <span className="thread-meta">
-                      <span>{formatShortModelBadge(item.modelSpec, externalProviders)}</span>
-                      <span>·</span>
-                      <span>{t.effortLabels[item.effort] || item.effort.replace("_", " ")}</span>
-                      {folder ? (
-                        <>
-                          <span>·</span>
-                          <span style={{ color: "var(--accent)" }}>{folder}</span>
-                        </>
-                      ) : null}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="thread-delete"
-                    aria-label={`${t.deleteCodeChat}: ${displayTitle}`}
-                    title={t.deleteCodeChat}
-                    onClick={() => onDeleteCodeSession(item.id)}
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                </div>
-              );
-            })
-          )
-        ) : visibleThreads.length === 0 ? (
-          <div style={{ padding: "12px 8px", fontSize: 12, color: "var(--text-muted)" }}>
-            {t.noMatchingChats}
-          </div>
-        ) : (
-          visibleThreads.map((item) => {
-            const projName = item.projectId ? projectMap.get(item.projectId) : null;
-            const displayTitle = item.title === "New chat" ? t.newChat : item.title;
+            <span className="sidebar-section-label">{isCodeMode ? t.recentCodeChats : t.recentChats}</span>
+          )}
+          <button type="button" className="btn-ghost" aria-label={filterOpen ? t.close : filterLabel}
+            aria-expanded={filterOpen} title={filterOpen ? t.close : filterLabel}
+            onClick={() => filterOpen ? clearFilter() : setFilterOpen(true)}>
+            {filterOpen ? <X size={15} /> : <Search size={15} />}
+          </button>
+        </div>
+        <div className="thread-list scroller">
+          {!entries.length && <p>{isCodeMode ? t.noMatchingCodeChats : t.noMatchingChats}</p>}
+          {entries.map((item) => {
+            const title = displayName(item.title, t);
+            const active = isCodeMode ? item.id === activeCodeSessionId : activeTab === "chat" && item.id === activeThreadId;
+            const meta = [formatShortModelBadge(item.model, externalProviders),
+              t.effortLabels[item.effort] || item.effort, item.directory].filter(Boolean).join("  ·  ");
             return (
-              <div
-                key={item.id}
-                className={`thread-item ${item.id === activeThreadId && activeTab === "chat" ? "active" : ""}`}
-              >
-                <button
-                  type="button"
-                  className="thread-item-main"
-                  style={{ border: 0, background: "transparent", textAlign: "left", padding: 0 }}
+              <div key={item.id} className={active ? "thread-item active" : "thread-item"}>
+                <button type="button" className="thread-item-main" aria-current={active || undefined}
+                  title={title + "\n" + meta}
                   onClick={() => {
-                    onSelectTab("chat");
-                    onSelectThread(item.id);
-                  }}
-                >
-                  <span className="thread-title">{displayTitle}</span>
-                  <span className="thread-meta">
-                    <span>{formatShortModelBadge(item.model, externalProviders)}</span>
-                    <span>·</span>
-                    <span>{t.effortLabels[item.effort] || item.effort.replace("_", " ")}</span>
-                    {projName ? (
-                      <>
-                        <span>·</span>
-                        <span style={{ color: "var(--accent)" }}>{projName}</span>
-                      </>
-                    ) : null}
-                  </span>
+                    if (isCodeMode) onSelectCodeSession(item.id);
+                    else onSelectThread(item.id);
+                  }}>
+                  {item.running ? <span className="health-dot warn pulse-dot" /> : <ChatIcon size={14} aria-hidden />}
+                  <span className="thread-title">{title}</span>
+                  <span className="thread-meta">{meta}</span>
                 </button>
-                <button
-                  type="button"
-                  className="thread-delete"
-                  aria-label={`${t.deleteChat}: ${displayTitle}`}
-                  title={t.deleteChat}
-                  onClick={() => onDeleteThread(item.id)}
-                >
-                  <Trash2 size={13} />
+                <button type="button" className="thread-delete" title={removeLabel}
+                  aria-label={removeLabel + " " + title}
+                  onClick={() => isCodeMode ? onDeleteCodeSession(item.id) : onDeleteThread(item.id)}>
+                  <Trash2 size={14} />
                 </button>
               </div>
             );
-          })
-        )}
+          })}
+        </div>
       </div>
 
       <div className="sidebar-footer">
-        <button
-          type="button"
-          className="sidebar-telemetry-pill"
-          onClick={() => onSelectTab("models")}
-          title={t.modelsSubtitle}
-        >
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-            <Cpu size={13} color="var(--accent)" />
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {hardware?.gpus?.[0]
-                ? `VRAM ${(hardware.gpus[0].usedMb / 1024).toFixed(1)}/${(hardware.gpus[0].totalMb / 1024).toFixed(0)}G`
-                : hardware
-                  ? `RAM ${hardware.ramUsedGb}/${hardware.ramTotalGb}G`
-                  : "GPU/RAM"}
-            </span>
-          </span>
-          <span
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 4,
-              color: !audit || audit.cloudRequests === 0 ? "var(--ok)" : "var(--warn)",
-              flexShrink: 0,
-            }}
-          >
-            <ShieldCheck size={12} />
-            {!audit || audit.cloudRequests === 0 ? "0 cloud" : `${audit.cloudRequests} cloud`}
-          </span>
-        </button>
-
-        <div className="health-pill" title={health?.error || "XaLL API"}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-            <span className={`health-dot ${dotClass}`} />
-            <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-              {statusText}
-            </span>
+        <div className="system-status">
+          <div className="health-pill" title={health?.error || status}>
+            <span className={"health-dot " + dotClass} />
+            <span>{status}</span>
+            <button type="button" className="btn-ghost" onClick={onRefreshHealth} aria-label={t.refreshStatus} title={t.refreshStatus}>
+              <RefreshCw size={13} />
+            </button>
           </div>
-          <button
-            type="button"
-            className="btn-ghost"
-            style={{ padding: 4 }}
-            onClick={onRefreshHealth}
-            aria-label={t.refreshStatus}
-            title={t.refreshStatus}
-          >
-            <RefreshCw size={13} />
+          <button type="button" className="sidebar-telemetry" onClick={() => onSelectTab("models")} title={t.modelsSubtitle}>
+            <span><Cpu size={13} />{memory ? memory.name + "  " + memory.used.toFixed(1) + " / " + +memory.total.toFixed(1) + " GB" : "GPU / RAM"}</span>
+            {memory && <span className="memory-track" aria-hidden><span style={{ width: (usage * 100) + "%" }} /></span>}
+            {audit && <span className={audit.cloudRequests ? "network-active" : ""}><ShieldCheck size={13} />{t.shell.cloud}<b>{audit.cloudRequests}</b></span>}
           </button>
         </div>
-
-        <button
-          type="button"
-          className="sidebar-settings-btn"
-          onClick={onOpenSettings}
-        >
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-            <Settings size={14} />
-            {t.settingsAndMcp}
-          </span>
-          <span className="chip" style={{ padding: "1px 7px", fontSize: 11 }}>
-            {mcpCount} {t.mcpUnit}
-          </span>
+        <button type="button" className="sidebar-settings-btn" onClick={onOpenSettings} title={t.settingsAndMcp} aria-label={t.settingsAndMcp}>
+          <Settings size={17} />
+          <span>{t.settingsAndMcp}</span>
+          {mcpCount > 0 && <small>{mcpCount} {t.mcpUnit}</small>}
         </button>
       </div>
     </aside>

@@ -6,15 +6,13 @@ import {
   ChevronRight,
   Code2,
   Copy,
-  FileCode2,
   FolderKanban,
   GitBranch,
-  Layers,
+  Map as MapIcon,
   Plus,
-  Sparkles,
   Wrench,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { extractThreadArtifacts } from "../lib/artifacts";
 import { formatChatMessageModelLabel } from "../lib/externalProviders";
 import type { UiStrings } from "../lib/i18n";
@@ -29,7 +27,9 @@ import type {
   RagCitation,
   ToolCallRecord,
 } from "../lib/types";
-import { XaLLMark } from "./XaLLMark";
+import { ChatMap } from "./ChatMap";
+import { SignalMark } from "./SignalMark";
+import { AssistantIdentity } from "./BrandMarks";
 
 interface SafeMarkdownProps {
   markdown: string;
@@ -166,9 +166,9 @@ function formatMessageTelemetry(m?: MessageMetrics): string {
   return parts.join(" · ");
 }
 
-const STARTER_ICONS = [Sparkles, Code2, Layers, FileCode2];
-
 interface ChatViewProps {
+  readingPositions: Map<string, number>;
+  streamingThreadId?: string;
   t: UiStrings;
   thread: ChatThread;
   project?: Project;
@@ -177,12 +177,15 @@ interface ChatViewProps {
   activeArtifactId: string | null;
   canCreateNewChat: boolean;
   onNewChat: () => void;
-  onForkFromMessage: (messageId: string) => void;
+  threads: ChatThread[];
+  onOpenThread: (id: string) => void;
+  onForkFromMessage: (messageId: string, threadId?: string) => void;
   onSelectArtifact: (art: ArtifactItem) => void;
-  onQuickStarter: (prompt: string) => void;
 }
 
 export function ChatView({
+  readingPositions,
+  streamingThreadId,
   t,
   thread,
   project,
@@ -192,17 +195,69 @@ export function ChatView({
   canCreateNewChat,
   onNewChat,
   onForkFromMessage,
+  threads,
+  onOpenThread,
   onSelectArtifact,
-  onQuickStarter,
 }: ChatViewProps) {
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const [showMap, setShowMap] = useState(false);
+  const jump = useRef<{ threadId: string; messageId: string } | null>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const previous = useRef({ id: "", count: 0 });
+  // Markdown can expand before the scroll event from our last write is delivered.
+  // Only a new scroll position should interrupt following the latest message.
+  const requestedScroll = useRef<number | null>(null);
+  const setScroll = (el: HTMLElement, top: number) => {
+    el.scrollTop = top;
+    requestedScroll.current = el.scrollTop;
+  };
+  const remember = (el: HTMLElement) => {
+    const requested = requestedScroll.current;
+    requestedScroll.current = null;
+    if (requested === el.scrollTop) return;
+    if (el.scrollHeight - el.clientHeight - el.scrollTop < 30) readingPositions.delete(thread.id);
+    else readingPositions.set(thread.id, el.scrollTop);
+  };
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const { byMessage } = extractThreadArtifacts(thread.messages);
 
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "auto" });
-  }, [thread.messages.length, isStreaming]);
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (!el || showMap) return;
+    const target = jump.current;
+    const last = previous.current;
+    previous.current = { id: thread.id, count: thread.messages.length };
+    jump.current = null;
+    if (target?.threadId === thread.id) {
+      const row = el.querySelector<HTMLElement>('[data-message="' + CSS.escape(target.messageId) + '"]');
+      if (row) {
+        requestedScroll.current = null;
+        row.scrollIntoView({ block: "center" });
+        row.focus({ preventScroll: true });
+        remember(el);
+        return;
+      }
+    }
+    if (last.id !== thread.id) {
+      setScroll(el, readingPositions.get(thread.id) ?? el.scrollHeight);
+    } else if (thread.messages.length > last.count && thread.messages.slice(last.count).some((m) => m.role === "user")) {
+      readingPositions.delete(thread.id);
+      setScroll(el, el.scrollHeight);
+    }
+  }, [thread.id, thread.messages.length, showMap, readingPositions]);
+
+  // Resize events cover streamed tokens, embedded content and composer changes.
+  // A user reading an older answer keeps their place until they scroll back.
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (!el || showMap) return;
+    const observer = new ResizeObserver(() => {
+      if (!readingPositions.has(thread.id)) setScroll(el, el.scrollHeight);
+    });
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [thread.id, showMap, readingPositions]);
 
   const copyMessage = async (msg: ChatMessage) => {
     try {
@@ -218,6 +273,25 @@ export function ChatView({
 
   return (
     <>
+      {showMap && (
+        <ChatMap
+          t={t}
+          current={thread}
+          threads={threads}
+          providers={externalProviders}
+          streamingThreadId={streamingThreadId}
+          onClose={() => setShowMap(false)}
+          onOpen={(threadId, messageId) => {
+            jump.current = { threadId, messageId };
+            onOpenThread(threadId);
+            setShowMap(false);
+          }}
+          onFork={(messageId, threadId) => {
+            setShowMap(false);
+            onForkFromMessage(messageId, threadId);
+          }}
+        />
+      )}
       <div className="chat-topbar">
         <div className="chat-topbar-title">
           <h1>{displayTitle}</h1>
@@ -238,6 +312,12 @@ export function ChatView({
           <span>{formatChatMessageModelLabel(thread.model, externalProviders)}</span>
           <span>·</span>
           <span>{t.effortLabels[thread.effort] || thread.effort}</span>
+          {thread.messages.length > 0 && (
+            <button type="button" className="btn-ghost map-trigger" aria-haspopup="dialog"
+              onClick={() => setShowMap(true)} title={t.map.title} aria-label={t.map.title}>
+              <MapIcon size={15} aria-hidden /><span>{t.map.title}</span>
+            </button>
+          )}
           <button
             type="button"
             className="btn-ghost topbar-new-btn"
@@ -251,41 +331,19 @@ export function ChatView({
         </div>
       </div>
 
-      <div className="chat-messages scroller">
+      <div className="chat-messages scroller" ref={scroll} onScroll={(event) => remember(event.currentTarget)}>
         <div className="chat-inner">
           {thread.messages.length === 0 ? (
-            <div className="hero-empty">
-              <div className="hero-emblem">
-                <XaLLMark size={30} />
-              </div>
+            <div className="welcome">
+              <SignalMark />
               <h2>{t.heroTitle}</h2>
-              <p>{t.heroSubtitle}</p>
-              <div className="starter-grid">
-                {t.starters.map((st, idx) => {
-                  const Icon = STARTER_ICONS[idx % STARTER_ICONS.length];
-                  return (
-                    <button
-                      key={st.title}
-                      type="button"
-                      className="starter-card"
-                      onClick={() => onQuickStarter(st.prompt)}
-                    >
-                      <span className="starter-card-title">
-                        <Icon size={15} color="var(--accent)" />
-                        {st.title}
-                      </span>
-                      <span className="starter-card-desc">{st.desc}</span>
-                    </button>
-                  );
-                })}
-              </div>
             </div>
           ) : (
             thread.messages.map((msg, idx) => {
               const isLast = idx === thread.messages.length - 1;
               if (msg.role === "user") {
                 return (
-                  <div key={msg.id} className="msg-row user">
+                  <div key={msg.id} tabIndex={-1} data-message={msg.id} className="msg-row user">
                     <div className="msg-user-bubble">
                       {msg.attachments && msg.attachments.length > 0 ? (
                         <div className="msg-attachments">
@@ -308,14 +366,13 @@ export function ChatView({
               const liveThinking = Boolean(isStreaming && isLast && msg.thinking && !msg.content);
 
               return (
-                <article key={msg.id} className="msg-row assistant">
+                <article key={msg.id} tabIndex={-1} data-message={msg.id} className="msg-row assistant">
                   <div className="msg-assistant-head">
-                    <span className="msg-assistant-avatar">
-                      <XaLLMark size={13} />
-                    </span>
-                    <strong style={{ color: "var(--text-primary)", fontWeight: 560 }}>
-                      {formatChatMessageModelLabel(msg.model || thread.model, externalProviders)}
-                    </strong>
+                    <AssistantIdentity
+                      model={msg.model || thread.model}
+                      label={formatChatMessageModelLabel(msg.model || thread.model, externalProviders)}
+                      live={isStreaming && isLast}
+                    />
                     {msg.effort ? <span>· {t.effortLabels[msg.effort] || msg.effort}</span> : null}
                   </div>
 
@@ -399,7 +456,6 @@ export function ChatView({
               );
             })
           )}
-          <div ref={bottomRef} />
         </div>
       </div>
     </>

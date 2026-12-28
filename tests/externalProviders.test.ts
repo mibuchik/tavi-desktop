@@ -3,10 +3,11 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildChatSystemPrompt, InlineThinkSplitter, XaLLApiClient } from "../electron/apiClient";
-import { ProviderSecretsStore, syncExternalProvidersToXallConfig } from "../electron/providerSecrets";
+import { buildChatSystemPrompt, InlineThinkSplitter, TaviApiClient } from "../electron/apiClient";
+import { ProviderSecretsStore, syncExternalProvidersToCliConfig } from "../electron/providerSecrets";
 import {
   formatShortModelBadge,
+  formatChatMessageModelLabel,
   makeExternalChatModelValue,
   maskApiKey,
   normalizeBaseUrl,
@@ -19,7 +20,7 @@ import type { AppSettings, ExternalApiProvider, StreamEvent } from "../src/lib/t
 const tmpDirs: string[] = [];
 
 function makeTmpDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xall-ext-api-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tavi-ext-api-"));
   tmpDirs.push(dir);
   return dir;
 }
@@ -58,22 +59,28 @@ describe("externalProviders pure helpers", () => {
     expect(maskApiKey("short")).toBe("••••••••");
     const existing = new Set(["ext_openai"]);
     expect(slugifyProviderId("OpenAI", existing)).toBe("ext_openai_2");
-    expect(providerEnvVarName("ext_open_router")).toBe("XALL_EXT_KEY_OPEN_ROUTER");
+    expect(providerEnvVarName("ext_open_router")).toBe("TAVI_EXT_KEY_OPEN_ROUTER");
     expect(formatShortModelBadge("ext:ext_openrouter:deepseek/deepseek-r1")).toBe("deepseek-r1");
-    expect(formatShortModelBadge("xallbi-nam:latest")).toBe("NaM");
-    expect(formatShortModelBadge("xall-turbo/xallbi-nam:latest")).toBe("NaM");
-    expect(formatShortModelBadge("xallbi-com:latest")).toBe("CoM");
-    expect(formatShortModelBadge("xallbi-ion:latest")).toBe("IoN");
-    expect(formatShortModelBadge("xallmi-hom:latest")).toBe("HoM");
-    expect(formatShortModelBadge("xallmi-lem:latest")).toBe("LeM");
+    expect(formatShortModelBadge("xallbi-nam:latest")).toBe("Thread 1");
+    expect(formatShortModelBadge("xall-turbo/xallbi-nam:latest")).toBe("Thread 1");
+    expect(formatShortModelBadge("xallbi-ion:latest")).toBe("Dabl 1");
+    expect(formatShortModelBadge("xallmi-lem:latest")).toBe("Fimno 1");
     expect(formatShortModelBadge("xall-auto")).toBe("Auto");
   });
 
-  it("omits XaLLmi LeM identity anchor for external models in Chat system prompt", () => {
+  it("labels routed models without matching parts of third-party names", () => {
+    expect(formatChatMessageModelLabel("xallbi-nam:latest#high")).toBe("Thread 1");
+    expect(formatChatMessageModelLabel("ext:ext_custom:xallbi-ion")).toBe("xallbi-ion");
+    expect(formatShortModelBadge("ollama/command-r")).toBe("ollama/command-r");
+    expect(formatShortModelBadge("custom/completion")).toBe("custom/completion");
+    expect(formatShortModelBadge("ext_openrouter/xallbi-nam")).toBe("xallbi-nam");
+  });
+
+  it("omits Fimno 1 identity anchor for external models in Chat system prompt", () => {
     const sys = buildChatSystemPrompt("ext:ext_openai:gpt-4.1");
-    expect(sys).not.toContain("XaLLmi LeM");
-    expect(sys).not.toContain("XaLLbi IoN");
-    expect(sys).toContain("xall-artifact");
+    expect(sys).not.toContain("Fimno 1");
+    expect(sys).not.toContain("Dabl 1");
+    expect(sys).toContain("tavi-artifact");
   });
 
   it("splits inline <think> tags cleanly across chunk boundaries", () => {
@@ -92,17 +99,17 @@ describe("externalProviders pure helpers", () => {
   });
 });
 
-describe("ProviderSecretsStore & xall.json sync", () => {
-  it("stores keys with mode 0600 and never writes raw keys into xall.json", () => {
+describe("ProviderSecretsStore & tavi.json sync", () => {
+  it("stores keys with mode 0600 and never writes raw keys into tavi.json", () => {
     const dir = makeTmpDir();
     const secretsPath = path.join(dir, "provider-secrets.json");
-    const xallCfgPath = path.join(dir, "xall.json");
+    const cliCfgPath = path.join(dir, "tavi.json");
     fs.writeFileSync(
-      xallCfgPath,
+      cliCfgPath,
       JSON.stringify({
         model: "xall-turbo/xallmi-lem:latest#ultra_low",
         providers: {
-          "xall-turbo": { name: "XaLL TurboQuant", models: {} },
+          "xall-turbo": { name: "Tavi TurboQuant", models: {} },
           ext_stale: { name: "Old", models: {} },
         },
       }),
@@ -142,8 +149,8 @@ describe("ProviderSecretsStore & xall.json sync", () => {
       },
     ];
 
-    syncExternalProvidersToXallConfig(providers, xallCfgPath);
-    const rawCfg = fs.readFileSync(xallCfgPath, "utf-8");
+    syncExternalProvidersToCliConfig(providers, cliCfgPath);
+    const rawCfg = fs.readFileSync(cliCfgPath, "utf-8");
     expect(rawCfg).not.toContain("sk-super-secret-value-9999");
 
     const parsed = JSON.parse(rawCfg) as { providers: Record<string, Record<string, unknown>> };
@@ -152,20 +159,20 @@ describe("ProviderSecretsStore & xall.json sync", () => {
     expect(parsed.providers.ext_disabled).toBeUndefined();
     expect(parsed.providers.ext_openai).toMatchObject({
       name: "OpenAI",
-      package: "@xall-ai/ai/providers/openai-compatible",
-      env: ["XALL_EXT_KEY_OPENAI"],
+      package: "@aperfold/ai/providers/openai-compatible",
+      env: ["TAVI_EXT_KEY_OPENAI"],
       settings: {
         baseURL: "https://api.openai.com/v1",
-        apiKey: "{env:XALL_EXT_KEY_OPENAI}",
+        apiKey: "{env:TAVI_EXT_KEY_OPENAI}",
       },
     });
 
     const env = secrets.buildCodeEnvOverrides(providers, "ext_openai/gpt-4.1");
-    expect(env).toEqual({ XALL_EXT_KEY_OPENAI: "sk-super-secret-value-9999" });
+    expect(env).toEqual({ TAVI_EXT_KEY_OPENAI: "sk-super-secret-value-9999" });
   });
 });
 
-describe("XaLLApiClient multi-protocol external streaming & /models discovery", () => {
+describe("TaviApiClient multi-protocol external streaming & /models discovery", () => {
   async function withMockServer(
     handler: (req: http.IncomingMessage, res: http.ServerResponse) => void,
     fn: (baseUrl: string) => Promise<void>,
@@ -218,7 +225,7 @@ describe("XaLLApiClient multi-protocol external streaming & /models discovery", 
       },
       async (url) => {
         const secrets = { getKey: (id: string) => (id === "ext_oa" ? "sk-test-oa" : null) };
-        const client = new XaLLApiClient(secrets);
+        const client = new TaviApiClient(secrets);
         const testRes = await client.testExternalProvider({
           protocol: "openai-compatible",
           baseUrl: `${url}/v1`,
@@ -283,7 +290,7 @@ describe("XaLLApiClient multi-protocol external streaming & /models discovery", 
       },
       async (url) => {
         const secrets = { getKey: (id: string) => (id === "ext_ant" ? "sk-ant-key" : null) };
-        const client = new XaLLApiClient(secrets);
+        const client = new TaviApiClient(secrets);
         const testRes = await client.testExternalProvider({
           protocol: "anthropic",
           baseUrl: url,
@@ -353,7 +360,7 @@ describe("XaLLApiClient multi-protocol external streaming & /models discovery", 
       },
       async (url) => {
         const secrets = { getKey: (id: string) => (id === "ext_gem" ? "AIza-test-key" : null) };
-        const client = new XaLLApiClient(secrets);
+        const client = new TaviApiClient(secrets);
         const testRes = await client.testExternalProvider({
           protocol: "gemini",
           baseUrl: `${url}/v1beta`,
