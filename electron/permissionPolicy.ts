@@ -167,8 +167,8 @@ export function formatHomeFullAutoApprovalDetail(dir: string): string {
     `Workspace: ${dir}`,
     "",
     "You selected Full-Auto mode inside your Home directory (~).",
-    "• Non-Git home directory runs automatically without Git worktree isolation.",
-    `• Sensitive dotfiles remain strictly protected (${sampleProtected}, etc.).`,
+    "• The CLI runs as your local user with access to files and the network. A worktree does not isolate the process.",
+    `• Desktop asks the CLI to avoid sensitive dotfiles (${sampleProtected}, etc.).`,
     "• A bounded pre-run checkpoint will be recorded where possible, but prefer opening a dedicated project folder for large changes.",
   ].join("\n");
 }

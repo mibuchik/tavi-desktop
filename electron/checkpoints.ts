@@ -10,7 +10,9 @@ const MAX_CHECKPOINTS_PER_WORKSPACE = 30;
 const MAX_CHECKPOINT_FILES = 250;
 const MAX_CHECKPOINT_FILE_BYTES = 512 * 1024;
 const MAX_CHECKPOINT_TOTAL_BYTES = 16 * 1024 * 1024;
+const MAX_MANIFEST_PATHS = 20_000;
 const MAX_SNAPSHOT_DEPTH = 4;
+const GIT_LIMITS = { timeout: 6000, maxBuffer: 4 * 1024 * 1024 };
 
 const IGNORED_DIRS = new Set([
   ".git",
@@ -27,29 +29,86 @@ const IGNORED_DIRS = new Set([
   ".turbo",
 ]);
 
-interface StoredCheckpoint {
-  summary: CheckpointSummary;
-  /** Exact raw file contents of files captured before the run (dirty/untracked in Git mode, or all scanned files in snapshot mode). */
-  savedFiles: Map<string, Buffer>;
-  /** Relative paths that existed in the working tree as untracked files before the run (Git mode) or existed in scan (snapshot mode). */
-  preExistingPaths: Set<string>;
-  /** Tracked paths that were already deleted from working tree before the run (Git mode). */
-  preDeletedTracked: Set<string>;
-  /** Whether snapshot scan was shallow (e.g. home dir). */
-  shallowOnly: boolean;
+interface SavedFile {
+  bytes: Buffer;
+  mode: number;
 }
 
-function readContainedBytes(rootDir: string, relPath: string, maxBytes: number): Buffer | null {
+interface GitSnapshot {
+  head: string | null;
+  // Stage, mode, blob ID, flags and path. Exclude volatile index stat-cache data.
+  index: string;
+  ignored: Set<string>;
+}
+
+type ManifestEntry = "clean" | "saved" | "absent" | "skipped";
+
+class Snapshot {
+  readonly paths = new Map<string, ManifestEntry>();
+  readonly files = new Map<string, SavedFile>();
+  readonly skipped = new Set<string>();
+  private totalBytes = 0;
+  git?: GitSnapshot;
+
+  constructor(readonly root: string) {}
+
+  record(rel: string, state: ManifestEntry): void {
+    if (this.paths.size >= MAX_MANIFEST_PATHS && !this.paths.has(rel)) {
+      throw new Error("Checkpoint manifest limit exceeded.");
+    }
+    this.paths.set(rel, state);
+    if (state === "skipped") this.skipped.add(rel);
+  }
+
+  save(rel: string): void {
+    // Record presence even when the content budget is exhausted or a read fails.
+    this.record(rel, "skipped");
+    if (this.files.size >= MAX_CHECKPOINT_FILES || isSensitiveHomePath(this.root, rel)) return;
+    const limit = Math.min(MAX_CHECKPOINT_FILE_BYTES, MAX_CHECKPOINT_TOTAL_BYTES - this.totalBytes);
+    const file = readContainedBytes(this.root, rel, limit);
+    if (!file) return;
+    this.totalBytes += file.bytes.length;
+    this.files.set(rel, file);
+    this.paths.set(rel, "saved");
+    this.skipped.delete(rel);
+  }
+
+  incompleteReason(): string | undefined {
+    if (!this.skipped.size) return;
+    return `Incomplete checkpoint. Could not capture ${this.skipped.size} path(s), including ${[...this.skipped].slice(0, 3).join(", ")}. Rollback disabled.`;
+  }
+}
+
+interface StoredCheckpoint {
+  summary: CheckpointSummary;
+  snapshot: Snapshot;
+  rootId: string;
+}
+
+function workspaceId(dir: string): string {
+  const st = fs.statSync(containedPath(dir, dir, { type: "directory" }), { bigint: true });
+  return `${st.dev}:${st.ino}`;
+}
+
+function safeFile(root: string, rel: string): string {
+  const file = resolveSafeRepoPath(root, rel);
+  if (!file || rel.includes("\uFFFD") || isSensitiveHomePath(root, rel)) {
+    throw new Error(`Unsupported checkpoint path: ${rel}`);
+  }
+  return containedPath(root, file, { type: "file", allowMissing: true });
+}
+
+function readContainedBytes(root: string, rel: string, maxBytes: number): SavedFile | null {
   try {
-    const fd = openContainedFile(rootDir, relPath);
+    const fd = openContainedFile(root, safeFile(root, rel));
     try {
-      const { size } = fs.fstatSync(fd);
-      if (size > maxBytes) return null;
-      const buf = Buffer.alloc(size);
-      if (size > 0) {
-        fs.readSync(fd, buf, 0, size, 0);
-      }
-      return buf;
+      const before = fs.fstatSync(fd);
+      if (before.size > maxBytes) return null;
+      const bytes = Buffer.alloc(before.size);
+      if (fs.readSync(fd, bytes, 0, bytes.length, 0) !== bytes.length) return null;
+      const after = fs.fstatSync(fd);
+      if (before.size !== after.size || before.ctimeMs !== after.ctimeMs) return null;
+      return { bytes, mode: before.mode & 0o777 };
     } finally {
       fs.closeSync(fd);
     }
@@ -58,383 +117,238 @@ function readContainedBytes(rootDir: string, relPath: string, maxBytes: number):
   }
 }
 
-function atomicWriteBuffer(rootDir: string, relPath: string, content: Buffer): void {
-  const safePath = resolveSafeRepoPath(rootDir, relPath);
-  if (!safePath) throw new Error(`Invalid workspace path: ${relPath}`);
-  const destination = containedPath(rootDir, safePath, { type: "file", allowMissing: true });
+function atomicWriteBuffer(root: string, rel: string, file: SavedFile): void {
+  const destination = safeFile(root, rel);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
-  containedPath(rootDir, destination, { type: "file", allowMissing: true });
-  const existingStat = lstatIfPresent(destination);
+  safeFile(root, rel);
   const temp = path.join(path.dirname(destination), `.tavi-ckpt-${randomUUID()}`);
+  fs.writeFileSync(temp, file.bytes, { flag: "wx", mode: 0o600 });
   try {
-    fs.writeFileSync(temp, content, { flag: "wx", mode: existingStat?.mode });
+    fs.chmodSync(temp, file.mode);
     fs.renameSync(temp, destination);
   } finally {
-    if (lstatIfPresent(temp)?.isFile()) {
-      try {
-        fs.unlinkSync(temp);
-      } catch {
-        // ignore
-      }
-    }
+    if (lstatIfPresent(temp)?.isFile()) fs.unlinkSync(temp);
   }
 }
 
-function safeUnlinkFile(rootDir: string, relPath: string): boolean {
-  if (isSensitiveHomePath(rootDir, relPath)) return false;
-  const safePath = resolveSafeRepoPath(rootDir, relPath);
-  if (!safePath) return false;
-  try {
-    const target = containedPath(rootDir, safePath, { type: "file", allowMissing: true });
-    const st = lstatIfPresent(target);
-    if (st && st.isFile() && !st.isSymbolicLink()) {
-      fs.unlinkSync(target);
-      return true;
+function scanFolder(snapshot: Snapshot): void {
+  const root = snapshot.root;
+  const maxDepth = isBroadRootDir(root) ? 0 : MAX_SNAPSHOT_DEPTH;
+  const walk = (dir: string, depth: number) => {
+    let entries: fs.Dirent[];
+    try {
+      const safeDir = containedPath(root, dir, { type: "directory" });
+      entries = fs.readdirSync(safeDir, { withFileTypes: true });
+    } catch {
+      snapshot.record(path.relative(root, dir) || ".", "skipped");
+      return;
     }
-  } catch {
-    // ignore
+    for (const entry of entries) {
+      if (IGNORED_DIRS.has(entry.name) || (entry.name.startsWith(".") && entry.name !== ".env.example")) continue;
+      const full = path.join(dir, entry.name);
+      const rel = path.relative(root, full).split(path.sep).join("/");
+      if (isSensitiveHomePath(root, rel)) continue;
+      if (entry.isDirectory() && depth < maxDepth) walk(full, depth + 1);
+      else if (entry.isFile()) snapshot.save(rel);
+      else snapshot.record(rel, "skipped");
+    }
+  };
+  walk(root, 0);
+}
+
+type WorkspaceGit = Awaited<ReturnType<typeof openWorkspaceGit>>;
+
+async function readHead(git: WorkspaceGit): Promise<string | null> {
+  try {
+    return (await git(["rev-parse", "--verify", "--quiet", "HEAD"])).stdout.trim();
+  } catch (err) {
+    if ((err as { code?: number }).code !== 1) throw err;
+    // Only an unborn branch can legitimately have no commit.
+    await git(["symbolic-ref", "--quiet", "HEAD"]);
+    return null;
+  }
+}
+
+async function readIndex(git: WorkspaceGit): Promise<string> {
+  return (await git(["ls-files", "--stage", "-v", "-z"], GIT_LIMITS)).stdout;
+}
+
+async function scanGit(snapshot: Snapshot, git: WorkspaceGit): Promise<void> {
+  const head = await readHead(git);
+  const index = await readIndex(git);
+  const ignored = new Set<string>();
+  snapshot.git = { head, index, ignored };
+  for (const row of index.split("\0")) {
+    if (!row) continue;
+    const parts = /^H (100644|100755) [0-9a-f]+ 0\t(.+)$/s.exec(row);
+    if (!parts) throw new Error("Unsupported Git index entry or unresolved conflict.");
+    snapshot.record(parts[2], "clean");
+  }
+  // Disable rename pairing so both paths are seen. An ignored directory may be
+  // reported as a single path even when it contains many pre-existing files.
+  const status = await git([
+    "status", "--porcelain=v1", "-z", "-uall", "--no-renames", "--ignored=matching", "--ignore-submodules=all",
+  ], GIT_LIMITS);
+  const seen = new Set<string>();
+  for (const row of status.stdout.split("\0")) {
+    if (!row) continue;
+    const rel = row.slice(3);
+    if (!rel || row[2] !== " " || rel.includes("\uFFFD")) throw new Error("Unsupported Git status entry.");
+    if (row.startsWith("!! ")) {
+      ignored.add(rel.replace(/\/$/, ""));
+      continue;
+    }
+    // A staged deletion with a replacement file can have two status records.
+    if (seen.has(rel)) continue;
+    seen.add(rel);
+    if (lstatIfPresent(safeFile(snapshot.root, rel))) snapshot.save(rel);
+    else if (row.slice(0, 2).includes("D")) snapshot.record(rel, "absent");
+    else snapshot.record(rel, "skipped");
+  }
+  if (head !== await readHead(git) || index !== await readIndex(git)) {
+    throw new Error("Git HEAD or index changed while scanning.");
+  }
+}
+
+function wasIgnored(git: GitSnapshot | undefined, rel: string): boolean {
+  if (!git) return false;
+  for (let p = rel; p !== "." && p !== "/"; p = path.posix.dirname(p)) {
+    if (git.ignored.has(p)) return true;
   }
   return false;
 }
 
-interface ParsedPorcelainEntry {
-  status: string;
-  relPath: string;
-}
-
-function parsePorcelainZ(stdout: string): ParsedPorcelainEntry[] {
-  const entries: ParsedPorcelainEntry[] = [];
-  const tokens = stdout.split("\0");
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i];
-    if (!tok || tok.length < 4) continue;
-    const status = tok.slice(0, 2);
-    const relPath = tok.slice(3).split(path.sep).join("/");
-    if (!relPath) continue;
-    entries.push({ status, relPath });
-    // Renames/copies emit an extra NUL-separated original path token right after.
-    if (status[0] === "R" || status[0] === "C" || status[1] === "R" || status[1] === "C") {
-      i += 1;
-    }
-  }
-  return entries;
-}
-
-function scanNonGitFiles(
-  rootDir: string,
-  shallowOnly: boolean,
-): { files: Map<string, Buffer>; paths: Set<string> } {
-  const absRoot = path.resolve(rootDir);
-  const files = new Map<string, Buffer>();
-  const paths = new Set<string>();
-  let totalBytes = 0;
-  const maxDepth = shallowOnly ? 0 : MAX_SNAPSHOT_DEPTH;
-
-  const walk = (currentDir: string, depth: number) => {
-    if (files.size >= MAX_CHECKPOINT_FILES || totalBytes >= MAX_CHECKPOINT_TOTAL_BYTES) return;
-    let entries: fs.Dirent[];
-    try {
-      const safeDir = containedPath(absRoot, currentDir, { type: "directory" });
-      entries = fs.readdirSync(safeDir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    entries.sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      if (files.size >= MAX_CHECKPOINT_FILES || totalBytes >= MAX_CHECKPOINT_TOTAL_BYTES) return;
-      if (IGNORED_DIRS.has(entry.name)) continue;
-      if (entry.name.startsWith(".") && entry.name !== ".env.example") continue;
-      if (entry.isSymbolicLink()) continue;
-
-      const full = path.join(currentDir, entry.name);
-      const rel = path.relative(absRoot, full).split(path.sep).join("/");
-      if (isSensitiveHomePath(absRoot, rel)) continue;
-
-      if (entry.isDirectory()) {
-        if (depth < maxDepth) walk(full, depth + 1);
-        continue;
-      }
-      if (!entry.isFile()) continue;
-      const buf = readContainedBytes(absRoot, rel, MAX_CHECKPOINT_FILE_BYTES);
-      if (!buf) continue;
-      if (totalBytes + buf.length > MAX_CHECKPOINT_TOTAL_BYTES) continue;
-      files.set(rel, buf);
-      paths.add(rel);
-      totalBytes += buf.length;
-    }
-  };
-
-  walk(absRoot, 0);
-  return { files, paths };
-}
-
 export class CheckpointManager {
   private byWorkspace = new Map<string, StoredCheckpoint[]>();
+  private rollingBack = new Set<string>();
 
   async captureBeforeRun(params: {
     dir: string;
     runId: string;
     prompt: string;
   }): Promise<CheckpointSummary | null> {
-    const absRoot = path.resolve(params.dir);
-    if (!fs.existsSync(absRoot)) return null;
-
-    const id = `ckpt_${randomUUID().slice(0, 12)}`;
-    const createdAt = Date.now();
-    const cleanPrompt = params.prompt.trim().replace(/\s+/g, " ").slice(0, 140);
-
-    // Prefer Git-aware checkpoint when inside a real repository rooted at absRoot
-    try {
-      const git = await openWorkspaceGit(absRoot);
-      const inside = await git(["rev-parse", "--is-inside-work-tree"]);
-      if (inside.stdout.trim() === "true") {
-        let headSha: string | null = null;
-        try {
-          const headRes = await git(["rev-parse", "HEAD"]);
-          headSha = headRes.stdout.trim() || null;
-        } catch {
-          headSha = null; // unborn HEAD
-        }
-
-        const statusRes = await git(["status", "--porcelain", "-z", "-uall", "--ignore-submodules=all"], {
-          timeout: 6000,
-          maxBuffer: 4 * 1024 * 1024,
-        });
-        const entries = parsePorcelainZ(statusRes.stdout);
-        const savedFiles = new Map<string, Buffer>();
-        const preExistingPaths = new Set<string>();
-        const preDeletedTracked = new Set<string>();
-        let totalBytes = 0;
-
-        for (const entry of entries) {
-          if (isSensitiveHomePath(absRoot, entry.relPath)) continue;
-          const isDeleted = entry.status[0] === "D" || entry.status[1] === "D";
-          if (isDeleted) {
-            preDeletedTracked.add(entry.relPath);
-            continue;
-          }
-          preExistingPaths.add(entry.relPath);
-          if (savedFiles.size >= MAX_CHECKPOINT_FILES || totalBytes >= MAX_CHECKPOINT_TOTAL_BYTES) {
-            continue;
-          }
-          const buf = readContainedBytes(absRoot, entry.relPath, MAX_CHECKPOINT_FILE_BYTES);
-          if (buf && totalBytes + buf.length <= MAX_CHECKPOINT_TOTAL_BYTES) {
-            savedFiles.set(entry.relPath, buf);
-            totalBytes += buf.length;
-          }
-        }
-
-        const summary: CheckpointSummary = {
-          id,
-          runId: params.runId,
-          workspaceDir: absRoot,
-          prompt: cleanPrompt,
-          mode: "git",
-          headSha,
-          fileCount: savedFiles.size + preDeletedTracked.size,
-          createdAt,
-        };
-
-        this.storeCheckpoint(absRoot, {
-          summary,
-          savedFiles,
-          preExistingPaths,
-          preDeletedTracked,
-          shallowOnly: false,
-        });
-        return { ...summary };
-      }
-    } catch {
-      // Fallback to bounded non-Git file snapshot below
-    }
-
-    const shallowOnly = isBroadRootDir(absRoot);
-    const scanned = scanNonGitFiles(absRoot, shallowOnly);
+    const root = path.resolve(params.dir);
+    if (!fs.existsSync(root)) return null;
+    const snapshot = new Snapshot(root);
     const summary: CheckpointSummary = {
-      id,
+      id: `ckpt_${randomUUID().slice(0, 12)}`,
       runId: params.runId,
-      workspaceDir: absRoot,
-      prompt: cleanPrompt,
+      workspaceDir: root,
+      prompt: params.prompt.trim().replace(/\s+/g, " ").slice(0, 140),
       mode: "snapshot",
       headSha: null,
-      fileCount: scanned.files.size,
-      createdAt,
+      fileCount: 0,
+      createdAt: Date.now(),
     };
-    this.storeCheckpoint(absRoot, {
-      summary,
-      savedFiles: scanned.files,
-      preExistingPaths: scanned.paths,
-      preDeletedTracked: new Set(),
-      shallowOnly,
-    });
+    let rootId = "";
+    try {
+      rootId = workspaceId(root);
+      if (lstatIfPresent(path.join(root, ".git"))) {
+        summary.mode = "git";
+        await scanGit(snapshot, await openWorkspaceGit(root));
+        summary.headSha = snapshot.git!.head;
+      } else {
+        scanFolder(snapshot);
+      }
+      summary.fileCount = snapshot.files.size + [...snapshot.paths.values()].filter((kind) => kind === "absent").length;
+      summary.blockedReason = snapshot.incompleteReason();
+    } catch (error) {
+      // An unreadable index must never downgrade a repository to a plain-folder rollback.
+      summary.blockedReason = `Incomplete checkpoint. ${error instanceof Error ? error.message : String(error)}`;
+    }
+    const list = this.byWorkspace.get(root) || [];
+    list.unshift({ summary, snapshot, rootId });
+    if (list.length > MAX_CHECKPOINTS_PER_WORKSPACE) list.length = MAX_CHECKPOINTS_PER_WORKSPACE;
+    this.byWorkspace.set(root, list);
     return { ...summary };
   }
 
-  private storeCheckpoint(absRoot: string, record: StoredCheckpoint): void {
-    const list = this.byWorkspace.get(absRoot) || [];
-    list.unshift(record);
-    if (list.length > MAX_CHECKPOINTS_PER_WORKSPACE) {
-      list.length = MAX_CHECKPOINTS_PER_WORKSPACE;
-    }
-    this.byWorkspace.set(absRoot, list);
-  }
-
   list(dir: string): CheckpointSummary[] {
-    const absRoot = path.resolve(dir);
-    return (this.byWorkspace.get(absRoot) || []).map((item) => ({ ...item.summary }));
+    return (this.byWorkspace.get(path.resolve(dir)) || []).map((item) => ({ ...item.summary }));
   }
 
   getByRunId(dir: string, runId: string): CheckpointSummary | null {
-    const absRoot = path.resolve(dir);
-    const found = (this.byWorkspace.get(absRoot) || []).find((item) => item.summary.runId === runId);
+    const found = this.byWorkspace.get(path.resolve(dir))?.find((item) => item.summary.runId === runId);
     return found ? { ...found.summary } : null;
   }
 
   async rollback(dir: string, checkpointId: string): Promise<CheckpointRollbackResult> {
-    const absRoot = path.resolve(dir);
-    const list = this.byWorkspace.get(absRoot) || [];
-    const target = list.find((item) => item.summary.id === checkpointId);
-    if (!target) {
-      return {
-        ok: false,
-        restoredFiles: [],
-        deletedFiles: [],
-        error: "Checkpoint not found (checkpoints persist for the current app session).",
-      };
-    }
-
+    const root = path.resolve(dir);
+    const target = this.byWorkspace.get(root)?.find((item) => item.summary.id === checkpointId);
     const restoredFiles: string[] = [];
     const deletedFiles: string[] = [];
-
-    if (target.summary.mode === "git") {
-      try {
-        const git = await openWorkspaceGit(absRoot);
-        let currentHead: string | null = null;
-        try {
-          const headRes = await git(["rev-parse", "HEAD"]);
-          currentHead = headRes.stdout.trim() || null;
-        } catch {
-          currentHead = null;
-        }
-        if (target.summary.headSha && currentHead && currentHead !== target.summary.headSha) {
-          return {
-            ok: false,
-            restoredFiles,
-            deletedFiles,
-            error: `Git HEAD moved since checkpoint (${target.summary.headSha.slice(0, 7)} → ${currentHead.slice(0, 7)}). Revert or reset commits manually before rolling back files.`,
-          };
-        }
-
-        // Inspect all current dirty / untracked paths
-        const statusRes = await git(["status", "--porcelain", "-z", "-uall", "--ignore-submodules=all"], {
-          timeout: 6000,
-          maxBuffer: 4 * 1024 * 1024,
-        });
-        const currentEntries = parsePorcelainZ(statusRes.stdout);
-
-        for (const entry of currentEntries) {
-          if (isSensitiveHomePath(absRoot, entry.relPath)) continue;
-          const isUntracked = entry.status === "??";
-          if (isUntracked) {
-            if (!target.preExistingPaths.has(entry.relPath)) {
-              if (safeUnlinkFile(absRoot, entry.relPath)) {
-                deletedFiles.push(entry.relPath);
-              }
-            }
-            continue;
-          }
-
-          // Tracked path: if it was clean at checkpoint time, restore from HEAD!
-          if (!target.savedFiles.has(entry.relPath) && !target.preDeletedTracked.has(entry.relPath)) {
-            if (target.summary.headSha) {
-              const safe = resolveSafeRepoPath(absRoot, entry.relPath);
-              if (safe) {
-                containedPath(absRoot, safe, { type: "file", allowMissing: true });
-                // Unstage if staged, then restore working copy from HEAD
-                try {
-                  await git(["reset", "-q", "HEAD", "--", entry.relPath], { timeout: 5000 });
-                } catch {
-                  // ignore if unborn or newly added
-                }
-                try {
-                  const treeCheck = await git(["ls-tree", "-z", "HEAD", "--", entry.relPath]);
-                  if (/^100(?:644|755) blob [0-9a-f]+\t/.test(treeCheck.stdout)) {
-                    await git(["checkout", "--no-recurse-submodules", "HEAD", "--", entry.relPath], { timeout: 5000 });
-                    restoredFiles.push(entry.relPath);
-                  } else if (safeUnlinkFile(absRoot, entry.relPath)) {
-                    deletedFiles.push(entry.relPath);
-                  }
-                } catch {
-                  // ignore non-blob entries
-                }
-              }
-            } else if (safeUnlinkFile(absRoot, entry.relPath)) {
-              deletedFiles.push(entry.relPath);
-            }
-          }
-        }
-
-        // Restore all exact pre-run dirty & untracked files captured in the checkpoint
-        for (const [relPath, buf] of target.savedFiles.entries()) {
-          if (isSensitiveHomePath(absRoot, relPath)) continue;
-          const existing = readContainedBytes(absRoot, relPath, MAX_CHECKPOINT_FILE_BYTES);
-          if (!existing || !existing.equals(buf)) {
-            atomicWriteBuffer(absRoot, relPath, buf);
-            if (!restoredFiles.includes(relPath)) restoredFiles.push(relPath);
-          }
-        }
-
-        // Re-apply pre-existing deletions of tracked files if agent recreated them
-        for (const relPath of target.preDeletedTracked) {
-          if (safeUnlinkFile(absRoot, relPath)) {
-            deletedFiles.push(relPath);
-          }
-        }
-
-        target.summary.rolledBackAt = Date.now();
-        return { ok: true, restoredFiles, deletedFiles };
-      } catch (err) {
-        return {
-          ok: false,
-          restoredFiles,
-          deletedFiles,
-          error: err instanceof Error ? err.message : String(err),
-        };
-      }
+    if (this.rollingBack.has(root)) {
+      return { ok: false, restoredFiles, deletedFiles, error: "A rollback is already active." };
     }
-
-    // Non-Git snapshot rollback
+    this.rollingBack.add(root);
     try {
-      const current = scanNonGitFiles(absRoot, target.shallowOnly);
+      if (!target) throw new Error("Checkpoint not found in this session.");
+      if (target.summary.blockedReason) throw new Error(target.summary.blockedReason);
+      if (target.summary.rolledBackAt) throw new Error("Checkpoint has already been restored.");
+      if (workspaceId(root) !== target.rootId) throw new Error("Workspace directory changed.");
+      const before = target.snapshot;
+      const now = new Snapshot(root);
+      let git: WorkspaceGit | undefined;
+      if (before.git) {
+        git = await openWorkspaceGit(root);
+        await scanGit(now, git);
+        if (now.git!.head !== before.git.head) throw new Error("Git HEAD moved since the checkpoint.");
+        if (now.git!.index !== before.git.index) {
+          throw new Error("Git index changed since the checkpoint. Staged changes preserved. Review them before rollback.");
+        }
+      } else {
+        if (lstatIfPresent(path.join(root, ".git"))) throw new Error("Workspace became a Git repository.");
+        scanFolder(now);
+      }
+      const error = now.incompleteReason();
+      if (error) throw new Error(error);
 
-      // Remove newly created files within the scanned scope
-      for (const relPath of current.paths) {
-        if (!target.preExistingPaths.has(relPath)) {
-          if (safeUnlinkFile(absRoot, relPath)) {
-            deletedFiles.push(relPath);
-          }
+      // Build and verify the entire plan before the first write. Never infer that
+      // an uncaptured file was clean, or that a formerly ignored path is new.
+      const checkout: string[] = [];
+      const write = new Map<string, SavedFile>();
+      const remove = new Set<string>();
+      for (const [rel, state] of now.paths) {
+        if (state === "clean") continue;
+        safeFile(root, rel);
+        if (wasIgnored(before.git, rel)) throw new Error(`Previously ignored path became visible: ${rel}`);
+        const prior = before.paths.get(rel);
+        if (prior === "clean") checkout.push(rel);
+        if (prior === undefined && state === "saved") remove.add(rel);
+      }
+      for (const [rel, state] of before.paths) {
+        if (state === "clean") continue;
+        const file = safeFile(root, rel);
+        if (wasIgnored(now.git, rel)) throw new Error(`Checkpoint path is now ignored: ${rel}`);
+        if (state === "absent") {
+          if (lstatIfPresent(file)) remove.add(rel);
+        } else {
+          const saved = before.files.get(rel);
+          if (!saved) throw new Error(`Incomplete checkpoint for ${rel}`);
+          const current = now.files.get(rel);
+          if (current?.mode !== saved.mode || !current.bytes.equals(saved.bytes)) write.set(rel, saved);
         }
       }
-
-      // Restore modified or deleted files from baseline snapshot
-      for (const [relPath, buf] of target.savedFiles.entries()) {
-        if (isSensitiveHomePath(absRoot, relPath)) continue;
-        const nowBuf = current.files.get(relPath);
-        if (!nowBuf || !nowBuf.equals(buf)) {
-          atomicWriteBuffer(absRoot, relPath, buf);
-          restoredFiles.push(relPath);
-        }
+      if (workspaceId(root) !== target.rootId) throw new Error("Workspace directory changed.");
+      if (checkout.length) {
+        if (!git || !before.git?.head) throw new Error("Cannot verify clean files without a Git commit.");
+        await git(["restore", "--worktree", `--source=${before.git.head}`, "--", ...checkout], GIT_LIMITS);
+        restoredFiles.push(...checkout);
       }
-
+      for (const [rel, file] of write) {
+        atomicWriteBuffer(root, rel, file);
+        restoredFiles.push(rel);
+      }
+      for (const rel of remove) {
+        fs.unlinkSync(safeFile(root, rel));
+        deletedFiles.push(rel);
+      }
       target.summary.rolledBackAt = Date.now();
       return { ok: true, restoredFiles, deletedFiles };
     } catch (err) {
-      return {
-        ok: false,
-        restoredFiles,
-        deletedFiles,
-        error: err instanceof Error ? err.message : String(err),
-      };
+      return { ok: false, restoredFiles, deletedFiles, error: err instanceof Error ? err.message : String(err) };
+    } finally {
+      this.rollingBack.delete(root);
     }
   }
 }

@@ -137,8 +137,11 @@ export function App({ bridge }: { bridge: TaviDesktopBridge }) {
     setAudit(au);
   }, [bridge]);
 
+  const catalogRequest = useRef(0);
   const refreshOfficialModels = useCallback(async () => {
+    const request = ++catalogRequest.current;
     const res = await bridge.listOfficialModels();
+    if (request !== catalogRequest.current) return;
     setModelsDir(res.modelsDir);
     setOfficialModels(res.models);
   }, [bridge]);
@@ -216,7 +219,6 @@ export function App({ bridge }: { bridge: TaviDesktopBridge }) {
       if (!init.isQuickMode) {
         void refreshHealth();
         void refreshHardwareAndAudit();
-        void refreshOfficialModels();
         void refreshMcp();
         void bridge.plugins.installed().then((list) => { if (mounted) setPlugins(list); });
         void bridge.listSkills(init.settings.workspaceDir || undefined).then((list) => {
@@ -228,7 +230,11 @@ export function App({ bridge }: { bridge: TaviDesktopBridge }) {
     return () => {
       mounted = false;
     };
-  }, [bridge, refreshHealth, refreshHardwareAndAudit, refreshOfficialModels, refreshMcp]);
+  }, [bridge, refreshHealth, refreshHardwareAndAudit, refreshMcp]);
+
+  useEffect(() => {
+    if (ready && !isQuickMode && activeTab === "models") void refreshOfficialModels();
+  }, [ready, isQuickMode, activeTab, refreshOfficialModels]);
 
   useLayoutEffect(() => {
     revealAppearance(settings);
@@ -1141,6 +1147,7 @@ export function App({ bridge }: { bridge: TaviDesktopBridge }) {
                   void bridge.pickModelsDir().then((dir) => {
                     if (dir) {
                       setModelsDir(dir);
+                      setOfficialModels([]);
                       void refreshOfficialModels();
                     }
                   });

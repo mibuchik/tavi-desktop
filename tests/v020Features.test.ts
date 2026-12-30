@@ -95,7 +95,7 @@ describe("modelManager", () => {
     [1, "xallbi-ion-IQ4_XS.gguf"],
     [2, "xallmi-lem-Q4_K_M.gguf"],
   ] as const)("reuses an existing GGUF without downloading or renaming it (%s)", async (index, filename) => {
-    const item = { ...OFFICIAL_TAVI_MODELS[index], releaseInfo: undefined, sizeBytes: 4 };
+    const item = { ...OFFICIAL_TAVI_MODELS[index], previousReleases: undefined, sizeBytes: 4, sha256: crypto.createHash("sha256").update("GGUF").digest("hex") };
     const dir = makeTempDir("tavi-models-");
     const original = path.join(dir, filename);
     const current = path.join(dir, item.filename);
@@ -103,7 +103,7 @@ describe("modelManager", () => {
     const mgr = new ModelDownloadManager({ catalog: [item] });
     const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected download"));
     try {
-      const status = mgr.listStatuses(dir)[0];
+      const status = (await mgr.listStatuses(dir))[0];
       expect(status.installed).toBe(true);
       expect(status.localPath).toBe(original);
       expect(status.llamaCmd).toContain(filename);
@@ -111,13 +111,13 @@ describe("modelManager", () => {
       expect(network).not.toHaveBeenCalled();
       expect(fs.existsSync(current)).toBe(false);
       fs.writeFileSync(current, "GGUF");
-      expect(mgr.listStatuses(dir)[0].localPath).toBe(current);
-      expect(mgr.deleteModel(item.id, dir, original)).toBe(false);
+      expect((await mgr.listStatuses(dir))[0].localPath).toBe(current);
+      expect(await mgr.deleteModel(item.id, dir, original)).toBe(false);
       expect(fs.existsSync(current)).toBe(true);
-      expect(mgr.deleteModel(item.id, dir)).toBe(true);
+      expect(await mgr.deleteModel(item.id, dir)).toBe(true);
       expect(fs.existsSync(original)).toBe(true);
-      expect(mgr.listStatuses(dir)[0].localPath).toBe(original);
-      expect(mgr.deleteModel(item.id, dir)).toBe(true);
+      expect((await mgr.listStatuses(dir))[0].localPath).toBe(original);
+      expect(await mgr.deleteModel(item.id, dir)).toBe(true);
       expect(fs.existsSync(original)).toBe(false);
     } finally {
       network.mockRestore();
@@ -130,13 +130,7 @@ describe("modelManager", () => {
       ...OFFICIAL_TAVI_MODELS[0],
       sizeBytes: current.length,
       sha256: hash(current),
-      releaseInfo: {
-        headerOffset: 0,
-        headerSha256: hash(current.slice(0, 1024)),
-        previousHeaderSha256: hash(previous.slice(0, 1024)),
-        previousSha256: hash(previous),
-        previousSizeBytes: previous.length,
-      },
+      previousReleases: [{ sha256: hash(previous), sizeBytes: previous.length }],
     };
   }
 
@@ -153,12 +147,12 @@ describe("modelManager", () => {
     const parts = [
       previous + ".part",
       path.join(dir, item.filename + ".part"),
-      path.join(dir, item.filename + "." + item.releaseInfo!.previousSha256 + ".part"),
+      path.join(dir, item.filename + "." + item.previousReleases![0].sha256 + ".part"),
     ];
     for (const part of parts) fs.writeFileSync(part, "GG");
     const network = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("GGU2"));
     try {
-      expect(mgr.listStatuses(dir)[0]).toMatchObject({
+      expect((await mgr.listStatuses(dir))[0]).toMatchObject({
         installed: true, previousRelease: true, localPath: previous, localSizeBytes: old.length, partialBytes: 0,
         llamaCmd: expect.stringContaining(filename),
       });
@@ -170,14 +164,14 @@ describe("modelManager", () => {
       expect(result.localPath).not.toBe(previous);
       expect(fs.readFileSync(result.localPath!, "utf8")).toBe("GGU2");
       const restarted = new ModelDownloadManager({ catalog: [item] });
-      expect(restarted.listStatuses(dir)[0]).toMatchObject({
+      expect((await restarted.listStatuses(dir))[0]).toMatchObject({
         installed: true, previousRelease: false, localPath: result.localPath,
         llamaCmd: expect.stringContaining(path.basename(result.localPath!)),
       });
       expect((await restarted.startDownload(item.id, dir, () => {})).localPath).toBe(result.localPath);
       expect(network).toHaveBeenCalledTimes(1);
-      expect(restarted.deleteModel(item.id, dir, result.localPath)).toBe(true);
-      expect(restarted.listStatuses(dir)[0].localPath).toBe(previous);
+      expect(await restarted.deleteModel(item.id, dir, result.localPath)).toBe(true);
+      expect((await restarted.listStatuses(dir))[0].localPath).toBe(previous);
     } finally {
       network.mockRestore();
     }
@@ -193,7 +187,7 @@ describe("modelManager", () => {
       .mockResolvedValueOnce(new Response("U1", { status: 206, headers: { "Content-Range": "bytes 1-2/4" } }))
       .mockResolvedValueOnce(new Response("U2", { status: 206, headers: { "Content-Range": "bytes 2-3/4" } }));
     try {
-      expect(mgr.listStatuses(dir)[0].partialBytes).toBe(2);
+      expect((await mgr.listStatuses(dir))[0].partialBytes).toBe(2);
       expect((await mgr.startDownload(item.id, dir, () => {})).status).toBe("error");
       expect(fs.readFileSync(partial, "utf8")).toBe("GG");
       expect((await mgr.startDownload(item.id, dir, () => {})).status).toBe("done");
@@ -216,7 +210,7 @@ describe("modelManager", () => {
     const network = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(null, {
       status: 302,
       headers: {
-        "x-linked-etag": `"${item.releaseInfo!.previousSha256}"`,
+        "x-linked-etag": `"${item.previousReleases![0].sha256}"`,
         location: "https://cdn-lfs.hf.co/test",
       },
     })).mockRejectedValue(new Error("followed unexpected redirect"));
@@ -230,6 +224,36 @@ describe("modelManager", () => {
     }
   });
 
+  it("finds older versioned files and reports the hash of the exact local release", async () => {
+    const dir = makeTempDir("tavi-models-");
+    const item = releaseFixture("old", "new");
+    const sha256 = crypto.createHash("sha256").update("older").digest("hex");
+    item.previousReleases = [...item.previousReleases!, { sha256, sizeBytes: 5 }];
+    const local = path.join(dir, `thread-1-73b-${sha256.slice(0, 12)}.gguf`);
+    fs.writeFileSync(local, "older");
+    const mgr = new ModelDownloadManager({ catalog: [item] });
+    expect((await mgr.listStatuses(dir))[0]).toMatchObject({
+      previousRelease: true, localSha256: sha256, localSizeBytes: 5, localPath: local,
+    });
+  });
+
+  it("requires a full GGUF hash for the current and every previous release", async () => {
+    const dir = makeTempDir("tavi-models-");
+    const header = "G".repeat(1024);
+    const item = releaseFixture(header + "old", header + "new");
+    const mgr = new ModelDownloadManager({ catalog: [item] });
+    const local = path.join(dir, item.filename);
+    fs.writeFileSync(local, header + "bad");
+    expect((await mgr.listStatuses(dir))[0].installed).toBe(false);
+    fs.writeFileSync(local, header + "old");
+    expect((await mgr.listStatuses(dir))[0]).toMatchObject({ installed: true, previousRelease: true });
+    fs.writeFileSync(local, header + "new");
+    expect((await mgr.listStatuses(dir))[0]).toMatchObject({ installed: true, previousRelease: false });
+    fs.writeFileSync(local, header + "bad");
+    expect(await mgr.deleteModel(item.id, dir, local)).toBe(false);
+    expect(fs.readFileSync(local, "utf8")).toBe(header + "bad");
+  });
+
   it("does not overwrite an unrelated same-size file or accept a bad digest", async () => {
     const dir = makeTempDir("tavi-models-");
     const item = releaseFixture("GGU1", "GGU2");
@@ -240,7 +264,7 @@ describe("modelManager", () => {
       .mockResolvedValueOnce(new Response("GGU1"))
       .mockResolvedValueOnce(new Response("GGU2"));
     try {
-      expect(mgr.listStatuses(dir)[0].installed).toBe(false);
+      expect((await mgr.listStatuses(dir))[0].installed).toBe(false);
       expect((await mgr.startDownload(item.id, dir, () => {})).error).toContain("SHA-256");
       expect(fs.readFileSync(local, "utf8")).toBe("USER");
       const result = await mgr.startDownload(item.id, dir, () => {});
@@ -302,11 +326,11 @@ describe("modelManager", () => {
       const okRes = await mgr.startDownload("test-model", dir, () => {});
       expect(okRes.status).toBe("done");
       expect(fs.existsSync(path.join(dir, "test-model.gguf"))).toBe(true);
-      const list = mgr.listStatuses(dir);
+      const list = await mgr.listStatuses(dir);
       expect(list[0].installed).toBe(true);
 
       // 3. Delete removes model cleanly
-      expect(mgr.deleteModel("test-model", dir)).toBe(true);
+      expect(await mgr.deleteModel("test-model", dir)).toBe(true);
       expect(fs.existsSync(path.join(dir, "test-model.gguf"))).toBe(false);
     } finally {
       server.close();

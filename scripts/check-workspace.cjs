@@ -390,7 +390,7 @@ async function check(width, height, theme, lang) {
       for (const label of ["Thread 1", "Dabl 1", "Fimno 1"]) {
         assert.ok((await text(".pop-panel:popover-open")).includes(label));
       }
-      assert.match(await text(description), lang === "ru" ? /384 эксперта/ : /384 experts/);
+      assert.match(await text(description), lang === "ru" ? /На базе Qwen4.*токенов/ : /Based on Qwen4.*tokens/);
       await js(() => document.querySelector(".pop-panel:popover-open").hidePopover());
     };
     await checkModel(".code-agent-stage", editor);

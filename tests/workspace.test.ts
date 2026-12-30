@@ -130,7 +130,13 @@ describe("model menu and /model", () => {
       ["Aperfold/Dabl-1-GGUF", "dabl-1-IQ4_XS.gguf"],
       ["Aperfold/Fimno-1-9B-GGUF", "fimno-1-Q4_K_M.gguf"],
     ]);
-    expect(OFFICIAL_TAVI_MODELS[0].ollamaCmd).toBeUndefined();
+    const thread = OFFICIAL_TAVI_MODELS[0];
+    expect(thread.family).toContain("Qwen4");
+    expect(thread.llamaCmd).toContain("--port 11435");
+    expect(thread.llamaCmd).toContain("XALL_NAM_MOD_STRIDE=0 ");
+    expect(thread.sha256).toBe("b20dadfd4b0a3779f8f941bc82d885efbc1cc15fdb91de6e0277f4384fdf30da");
+    expect(thread.sizeBytes).toBe(24_310_544_320);
+    expect(thread.ollamaCmd).toBeUndefined();
     expect(OFFICIAL_TAVI_MODELS[0].llamaCmd).toContain("--reasoning-format auto");
     expect(OFFICIAL_TAVI_MODELS.slice(1).map((item) => item.ollamaCmd)).toEqual([
       "ollama run hf.co/Aperfold/Dabl-1-GGUF:IQ4_XS",

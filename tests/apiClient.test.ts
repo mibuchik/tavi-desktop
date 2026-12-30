@@ -23,6 +23,7 @@ describe("apiClient chat system prompt and identity anchor", () => {
       expect(prompt).toContain("Thread 1 (73B");
       expect(prompt).toContain("Tavi, ассистент Aperfold");
       expect(prompt).toContain("Mixture of Architectures");
+      expect(prompt).toContain("Qwen4-35B-A3B");
       expect(prompt).not.toContain("Fimno 1");
     }
   });

@@ -265,14 +265,7 @@ export interface ModelCatalogItem {
   downloadUrl: string;
   sizeBytes: number;
   sha256: string;
-  // A 1 KiB GGUF header sample distinguishes equal-length local releases.
-  releaseInfo?: {
-    headerOffset: number;
-    headerSha256: string;
-    previousHeaderSha256: string;
-    previousSha256: string;
-    previousSizeBytes: number;
-  };
+  previousReleases?: readonly { sha256: string; sizeBytes: number }[];
   contextLabel: string;
   speedLabel: string;
   minVramGb: number;
@@ -295,6 +288,7 @@ export interface ModelDownloadProgress {
 export interface ModelItemStatus extends ModelCatalogItem {
   installed: boolean;
   previousRelease?: boolean;
+  localSha256?: string;
   localPath?: string;
   localSizeBytes: number;
   partialBytes: number;
@@ -368,6 +362,7 @@ export interface CheckpointSummary {
   prompt: string;
   mode: "git" | "snapshot";
   headSha?: string | null;
+  blockedReason?: string;
   fileCount: number;
   createdAt: number;
   rolledBackAt?: number;
@@ -475,6 +470,7 @@ export interface CodeRunRecord {
   worktree: boolean;
   permissionMode?: PermissionMode;
   checkpointId?: string;
+  checkpointIncomplete?: boolean;
   rolledBackAt?: number;
   files: string[];
   answer: string;
@@ -739,7 +735,7 @@ export interface TaviDesktopBridge {
     continueSession?: boolean;
     worktree?: boolean;
     permissionMode?: PermissionMode;
-  }): Promise<{ runId: string; checkpointId?: string; effectiveWorktree?: boolean; permissionMode: PermissionMode }>;
+  }): Promise<{ runId: string; checkpointId?: string; checkpointIncomplete?: boolean; effectiveWorktree?: boolean; permissionMode: PermissionMode }>;
   stopCodeAgent(runId: string): Promise<void>;
   onCodeRunEvent(cb: (ev: CodeRunEvent) => void): () => void;
   runShellCommand(params: {

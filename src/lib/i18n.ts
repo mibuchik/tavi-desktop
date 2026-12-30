@@ -394,6 +394,7 @@ export interface UiStrings {
   permissionDescriptions: Record<"read-only" | "workspace-write" | "full-auto", string>;
   homeFullAutoBadge: string;
   undoCheckpointBtn: string;
+  undoIncomplete: string;
   undoRolledBackBadge: string;
   undoRunningLabel: string;
   contextUsageTitle: (used: string, limit: string, pct: number) => string;
@@ -535,7 +536,7 @@ const RU: UiStrings = {
   removeItem: (name) => `Удалить ${name}`,
 
   modelDescriptions: {
-    "xallbi-nam": "До 1M токенов · 384 эксперта",
+    "xallbi-nam": "На базе Qwen4 · окно до 1M токенов",
     "xallmi-lem": "До 512K токенов · Q4_K_M · 5,6 ГБ",
     "xallbi-ion": "До 1M токенов · IQ4_XS · 32 ГБ",
     "xall-auto": "Автоматический выбор модели через Tavi API",
@@ -919,12 +920,13 @@ const RU: UiStrings = {
     "full-auto": "Полный автомат",
   },
   permissionDescriptions: {
-    "read-only": "Анализ, ревью и планы — запись файлов и shell заблокированы",
-    "workspace-write": "Правки в проекте + подтверждение shell-команд",
-    "full-auto": "Автономное выполнение (авто-worktree в Git; защита ~ dotfiles)",
+    "read-only": "Планирование. Desktop отключает консоль. Процесс CLI работает с правами пользователя.",
+    "workspace-write": "Правки проекта с подтверждением команд в консоли. CLI имеет права пользователя.",
+    "full-auto": "Автономный запуск. CLI имеет доступ к файлам и сети с правами пользователя.",
   },
-  homeFullAutoBadge: "Защита ~ активна",
+  homeFullAutoBadge: "Домашняя папка",
   undoCheckpointBtn: "Откатить",
+  undoIncomplete: "Неполный снимок. Откат недоступен",
   undoRolledBackBadge: "Откат выполнен",
   undoRunningLabel: "Откат...",
   contextUsageTitle: (used, limit, pct) => `Контекст: ${used} / ${limit} (${pct}%) — нажмите для /status`,
@@ -1048,7 +1050,7 @@ const EN: UiStrings = {
   removeItem: (name) => `Remove ${name}`,
 
   modelDescriptions: {
-    "xallbi-nam": "Up to 1M tokens · 384 experts",
+    "xallbi-nam": "Based on Qwen4 · window up to 1M tokens",
     "xallmi-lem": "Up to 512K tokens · Q4_K_M · 5.6 GB",
     "xallbi-ion": "Up to 1M tokens · IQ4_XS · 32 GB",
     "xall-auto": "Automatic model selection via Tavi API",
@@ -1426,12 +1428,13 @@ const EN: UiStrings = {
     "full-auto": "Full-Auto",
   },
   permissionDescriptions: {
-    "read-only": "Inspect, plan & review only — edits and shell blocked",
-    "workspace-write": "Edit inside workspace + confirm shell commands",
-    "full-auto": "Autonomous execution (auto-worktree in Git; ~ dotfiles protected)",
+    "read-only": "Plan mode. Desktop disables its shell. The CLI runs with your user permissions.",
+    "workspace-write": "Workspace edits and shell prompts. The CLI runs with your user permissions.",
+    "full-auto": "Autonomous execution. The CLI has your user’s file and network access.",
   },
-  homeFullAutoBadge: "~ Guard active",
+  homeFullAutoBadge: "Home folder",
   undoCheckpointBtn: "Undo",
+  undoIncomplete: "Incomplete checkpoint. Undo unavailable",
   undoRolledBackBadge: "Rolled back",
   undoRunningLabel: "Rolling back...",
   contextUsageTitle: (used, limit, pct) => `Context: ${used} / ${limit} (${pct}%) — click for /status`,

@@ -174,6 +174,90 @@ describe("v0.3.0 Permission Policy & Home Directory Protection", () => {
 });
 
 describe("v0.3.0 Checkpoints & /undo Rollback", () => {
+  it.each(["git", "snapshot"])("refuses incomplete %s snapshots before the first file change", async (mode) => {
+    const dir = makeTempDir("tavi-ckpt-oversize-");
+    const big = path.join(dir, "prior.txt");
+    const small = path.join(dir, "other.txt");
+    fs.writeFileSync(small, "before");
+    if (mode === "git") {
+      runGitSync(dir, ["init", "-b", "main"]);
+      fs.writeFileSync(big, "committed");
+      runGitSync(dir, ["add", "."]);
+      runGitSync(dir, ["commit", "-m", "initial"]);
+    }
+    fs.writeFileSync(big, Buffer.alloc(512 * 1024 + 1));
+    const manager = new CheckpointManager();
+    const ckpt = await manager.captureBeforeRun({ dir, runId: "incomplete", prompt: "test" });
+    fs.writeFileSync(small, "after");
+    fs.writeFileSync(big, "now small");
+    const res = await manager.rollback(dir, ckpt!.id);
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/incomplete/i);
+    expect(res.restoredFiles).toEqual([]);
+    expect(res.deletedFiles).toEqual([]);
+    expect(fs.readFileSync(small, "utf8")).toBe("after");
+    expect(fs.readFileSync(big, "utf8")).toBe("now small");
+  });
+
+  it("preserves staged and unstaged versions separately and refuses a changed index", async () => {
+    const dir = makeTempDir("tavi-ckpt-staged-");
+    const file = path.join(dir, "task.txt");
+    runGitSync(dir, ["init", "-b", "main"]);
+    fs.writeFileSync(file, "committed");
+    runGitSync(dir, ["add", "."]);
+    runGitSync(dir, ["commit", "-m", "initial"]);
+    fs.writeFileSync(file, "staged");
+    runGitSync(dir, ["add", "."]);
+    fs.writeFileSync(file, "unstaged");
+    const manager = new CheckpointManager();
+    const ckpt = await manager.captureBeforeRun({ dir, runId: "staged", prompt: "test" });
+    fs.writeFileSync(file, "changed");
+    expect((await manager.rollback(dir, ckpt!.id)).ok).toBe(true);
+    expect(runGitSync(dir, ["show", ":task.txt"])).toBe("staged");
+    expect(fs.readFileSync(file, "utf8")).toBe("unstaged");
+
+    const next = await manager.captureBeforeRun({ dir, runId: "index", prompt: "test" });
+    runGitSync(dir, ["add", "."]);
+    fs.writeFileSync(file, "more changes");
+    const res = await manager.rollback(dir, next!.id);
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/index/i);
+    expect(runGitSync(dir, ["show", ":task.txt"])).toBe("unstaged");
+    expect(fs.readFileSync(file, "utf8")).toBe("more changes");
+  });
+
+  it("preserves an ignored file becoming visible after .gitignore changes", async () => {
+    const dir = makeTempDir("tavi-ckpt-ignored-");
+    runGitSync(dir, ["init", "-b", "main"]);
+    const ignore = path.join(dir, ".gitignore");
+    fs.writeFileSync(ignore, "cache/");
+    runGitSync(dir, ["add", "."]);
+    runGitSync(dir, ["commit", "-m", "initial"]);
+    fs.mkdirSync(path.join(dir, "cache"));
+    const file = path.join(dir, "cache", "data.txt");
+    fs.writeFileSync(file, "existing data");
+    const manager = new CheckpointManager();
+    const ckpt = await manager.captureBeforeRun({ dir, runId: "ignored", prompt: "test" });
+    fs.writeFileSync(ignore, "");
+    const res = await manager.rollback(dir, ckpt!.id);
+    expect(fs.readFileSync(file, "utf8")).toBe("existing data");
+    expect(res.ok).toBe(false);
+    expect(fs.readFileSync(ignore, "utf8")).toBe("");
+  });
+
+  it("never downgrades a broken Git repository to a plain folder snapshot", async () => {
+    const dir = makeTempDir("tavi-ckpt-broken-");
+    fs.mkdirSync(path.join(dir, ".git"));
+    const manager = new CheckpointManager();
+    const ckpt = await manager.captureBeforeRun({ dir, runId: "broken", prompt: "test" });
+    expect(ckpt?.mode).toBe("git");
+    expect(ckpt?.blockedReason).toBeTruthy();
+    fs.writeFileSync(path.join(dir, "saved.txt"), "must survive");
+    const res = await manager.rollback(dir, ckpt!.id);
+    expect(res.ok).toBe(false);
+    expect(fs.readFileSync(path.join(dir, "saved.txt"), "utf8")).toBe("must survive");
+  });
+
   it("captures and accurately rolls back tracked, dirty, deleted, and newly created files in a Git repo", async () => {
     const repoDir = makeTempDir("tavi-ckpt-git-");
     runGitSync(repoDir, ["init", "-b", "main"]);

@@ -20,6 +20,59 @@ afterEach(() => {
 });
 
 describe("DesktopStore", () => {
+  it.each(["{", "{}", '{"version":1,"settings":{}}', '{"version":1,"settings":{},"threads":{}}', '{"version":2,"settings":{}}'])(
+    "blocks a damaged profile without overwriting the original (%s)", (contents) => {
+      const { filePath } = makeTempStore();
+      fs.writeFileSync(filePath, contents);
+      expect(() => new DesktopStore(filePath)).toThrow(/profile/i);
+      expect(fs.readFileSync(filePath, "utf8")).toBe(contents);
+    },
+  );
+
+  it("retains a validated backup and archives damaged bytes only on explicit recovery", () => {
+    const store = makeTempStore();
+    const { filePath } = store;
+    const thread = store.createThread();
+    store.appendMessage(thread.id, { id: "save", role: "user", content: "keep me", createdAt: 1 });
+    const previous = fs.readFileSync(filePath, "utf8");
+    store.createThread();
+    expect(fs.readFileSync(filePath + ".bak", "utf8")).toBe(previous);
+    expect(fs.statSync(filePath + ".bak").mode & 0o777).toBe(0o600);
+    fs.writeFileSync(filePath, "broken");
+    expect(() => new DesktopStore(filePath)).toThrow(/profile/i);
+    expect(fs.readFileSync(filePath, "utf8")).toBe("broken");
+    const archived = DesktopStore.restoreBackup(filePath);
+    expect(fs.readFileSync(archived!, "utf8")).toBe("broken");
+    expect(fs.readFileSync(filePath + ".bak", "utf8")).toBe(previous);
+    const recovered = new DesktopStore(filePath);
+    expect(recovered.getThread(thread.id)?.messages[0].content).toBe("keep me");
+    expect(() => DesktopStore.restoreBackup(filePath)).toThrow();
+  });
+
+  it("preserves a missing primary and refuses a damaged backup", () => {
+    const store = makeTempStore();
+    store.createThread();
+    const { filePath } = store;
+    fs.unlinkSync(filePath);
+    expect(() => new DesktopStore(filePath)).toThrow(/profile/i);
+    fs.writeFileSync(filePath + ".bak", "bad backup");
+    expect(() => DesktopStore.restoreBackup(filePath)).toThrow();
+    expect(fs.existsSync(filePath)).toBe(false);
+    expect(fs.readFileSync(filePath + ".bak", "utf8")).toBe("bad backup");
+  });
+
+  it("does not rotate an external change or overwrite it with a stale session", () => {
+    const first = makeTempStore();
+    first.createThread();
+    const other = new DesktopStore(first.filePath);
+    first.createThread();
+    const saved = fs.readFileSync(first.filePath, "utf8");
+    const backup = fs.readFileSync(first.filePath + ".bak", "utf8");
+    expect(() => other.updateSettings({ language: "en" })).toThrow(/changed/i);
+    expect(fs.readFileSync(first.filePath, "utf8")).toBe(saved);
+    expect(fs.readFileSync(first.filePath + ".bak", "utf8")).toBe(backup);
+  });
+
   it("migrates unsupported built-in metadata on open without losing messages, runs or external IDs", () => {
     const store = makeTempStore();
     const model = "xallmi-missing";

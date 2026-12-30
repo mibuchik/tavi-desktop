@@ -62,7 +62,7 @@ import {
 } from "./providerSecrets";
 import { importProjectFolder, readProjectDocumentFile, searchProjectKnowledge } from "./ragIndex";
 import { SkillStoreClient } from "./skillStore";
-import { defaultDataDir, DesktopStore } from "./store";
+import { defaultDataDir, DesktopStore, ProfileRecoveryError } from "./store";
 import { PluginStore } from "./pluginStore";
 import { pluginApproval } from "./pluginApprovals";
 import type { PluginChange, PluginServerChange, PluginVendor } from "../src/lib/plugins";
@@ -98,7 +98,46 @@ const isDev = !app.isPackaged && Boolean(process.env.VITE_DEV_SERVER_URL);
 const isSmokeTest = process.argv.includes("--smoke-exit");
 const startedQuick = process.argv.includes("--quick");
 
-const store = new DesktopStore();
+// Only the primary process may migrate a profile, offer recovery or start automations.
+let store: DesktopStore;
+let automationScheduler: AutomationScheduler;
+
+function openProfile(): boolean {
+  const ru = app.getLocale().toLowerCase().startsWith("ru");
+  const title = ru ? "Восстановление профиля Tavi" : "Tavi profile recovery";
+  try {
+    try {
+      store = new DesktopStore();
+    } catch (err) {
+      if (!(err instanceof ProfileRecoveryError)) throw err;
+      if (!err.backupAvailable) {
+        dialog.showErrorBox(title, (ru
+          ? "Не удалось открыть профиль. Проверьте права доступа и восстановите файл вручную. Запись отключена."
+          : "Cannot open your profile. Check file permissions and restore the file manually. Saving is disabled."
+        ) + "\n\n" + err.filePath);
+        return false;
+      }
+      const choice = dialog.showMessageBoxSync({
+        type: "warning", title,
+        message: ru ? "Восстановить профиль из резервной копии?" : "Restore your profile from backup?",
+        detail: (ru
+          ? "Профиль недоступен. В копии могут отсутствовать последние правки. Tavi сохранит повреждённый файл отдельно перед восстановлением."
+          : "Your profile is unavailable. The backup may lack the most recent changes. Tavi will save any damaged file separately before restoring."
+        ) + "\n\n" + err.filePath + ".bak",
+        buttons: ru ? ["Выйти", "Восстановить"] : ["Quit", "Restore backup"],
+        defaultId: 0, cancelId: 0, noLink: true,
+      });
+      if (choice !== 1) return false;
+      DesktopStore.restoreBackup(err.filePath);
+      store = new DesktopStore(err.filePath);
+    }
+    return true;
+  } catch (error) {
+    dialog.showErrorBox(title, error instanceof Error ? error.message : String(error));
+    return false;
+  }
+}
+
 const providerSecrets = new ProviderSecretsStore();
 const networkAudit = new NetworkAuditLog();
 const apiClient = new TaviApiClient(providerSecrets, networkAudit);
@@ -122,14 +161,6 @@ let isQuitting = false;
 let pendingQuickPrompt: QuickPrompt | null = null;
 const approvedCodeRoots = new Set<string>();
 const approvedHomeFullAutoRoots = new Set<string>();
-const automationScheduler = new AutomationScheduler({
-  store,
-  onChange: (rules) => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("automations:changed", rules);
-    }
-  },
-});
 const EFFORTS: readonly EffortLevel[] = ["ultra_low", "low", "advanced", "high", "mega", "ultra", "over_ultra"];
 
 function appRoot(): string {
@@ -690,9 +721,9 @@ function registerIpcHandlers(): void {
     return networkAudit.snapshot();
   });
 
-  handleMain("models:list", () => {
+  handleMain("models:list", async () => {
     const modelsDir = store.getSettings().modelsDir || defaultModelsDir();
-    return { modelsDir, models: modelManager.listStatuses(modelsDir) };
+    return { modelsDir, models: await modelManager.listStatuses(modelsDir) };
   });
 
   handleMain("models:pick-dir", async (event) => {
@@ -723,7 +754,7 @@ function registerIpcHandlers(): void {
 
   handleMain("models:delete", async (event, modelId: string) => {
     const modelsDir = store.getSettings().modelsDir || defaultModelsDir();
-    const item = modelManager.listStatuses(modelsDir).find((m) => m.id === modelId);
+    const item = (await modelManager.listStatuses(modelsDir)).find((m) => m.id === modelId);
     if (!item?.localPath) return false;
     await requireApproval("Delete downloaded local GGUF model?", `${item.name}\n${item.localPath}`);
     assertMainSender(event);
@@ -1094,10 +1125,13 @@ function registerIpcHandlers(): void {
     if (!ckpt) {
       return { ok: false, restoredFiles: [], deletedFiles: [], error: "Checkpoint not found." };
     }
+    if (ckpt.blockedReason) {
+      return { ok: false, restoredFiles: [], deletedFiles: [], error: ckpt.blockedReason };
+    }
     try {
       await requireApproval(
         "Rollback workspace files to this checkpoint?",
-        `Workspace: ${active}\nCheckpoint before: "${ckpt.prompt}"\nMode: ${ckpt.mode}\n\nAny file edits made after this checkpoint will be reverted.`,
+        `Workspace: ${active}\nCheckpoint before: "${ckpt.prompt}"\nMode: ${ckpt.mode}\n\nThis also reverts your own edits and removes new files within the captured scope. Git staging is preserved. Back up changes you want to keep.`,
       );
     } catch {
       return { ok: false, restoredFiles: [], deletedFiles: [], error: "Rollback cancelled by user." };
@@ -1228,7 +1262,7 @@ function registerIpcHandlers(): void {
       } else if (!approvedCodeRoots.has(dir)) {
         await requireApproval(
           "Allow the Code agent to run in this workspace?",
-          `${dir}\nMode: ${plan.mode}\nThe local CLI can run commands with your user permissions. This approval lasts until you close the main window.`,
+          `${dir}\nMode: ${plan.mode}\nThe CLI runs as your local user. Permission modes do not isolate the process from your filesystem or network. Approval lasts until you close this window.`,
         );
         checkRequest();
         approvedCodeRoots.add(dir);
@@ -1241,6 +1275,7 @@ function registerIpcHandlers(): void {
 
       const runId = `run_${crypto.randomBytes(6).toString("hex")}`;
       let checkpointId: string | undefined;
+      let checkpointIncomplete = false;
       if (plan.allowCheckpoints) {
         const ckpt = await checkpointManager.captureBeforeRun({
           dir,
@@ -1248,6 +1283,7 @@ function registerIpcHandlers(): void {
           prompt: params.prompt,
         });
         checkpointId = ckpt?.id;
+        checkpointIncomplete = !!ckpt?.blockedReason;
       }
 
       const prompt = checkRequest();
@@ -1288,6 +1324,7 @@ function registerIpcHandlers(): void {
       return {
         runId,
         checkpointId,
+        checkpointIncomplete,
         effectiveWorktree: plan.effectiveWorktree,
         permissionMode: plan.mode,
       };
@@ -1482,6 +1519,7 @@ if (!gotLock && !isSmokeTest) {
   app.quit();
 } else {
   app.on("second-instance", (_event, argv) => {
+    if (!automationScheduler) return;
     if (argv.includes("--quick")) {
       createQuickWindow();
     } else {
@@ -1490,6 +1528,18 @@ if (!gotLock && !isSmokeTest) {
   });
 
   app.whenReady().then(async () => {
+    if (!openProfile()) {
+      app.quit();
+      return;
+    }
+    automationScheduler = new AutomationScheduler({
+      store,
+      onChange: (rules) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send("automations:changed", rules);
+        }
+      },
+    });
     protocol.handle(ARTIFACT_SCHEME, (request) => {
       const html = request.method === "GET" ? artifactPreviews.get(request.url) : undefined;
       if (html === undefined) return new Response(null, { status: 404 });
@@ -1529,7 +1579,7 @@ if (!gotLock && !isSmokeTest) {
       apiClient.stopStream(cmp.streamIdB);
     }
     activeCompareStreams.clear();
-    automationScheduler.shutdown();
+    automationScheduler?.shutdown();
     modelManager.shutdown();
     mcpHost.shutdown();
     plugins.close();

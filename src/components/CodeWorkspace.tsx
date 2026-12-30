@@ -405,7 +405,9 @@ function RunCard({
                 <span>{savedArt ? t.codeSavedArtifact : t.codeSaveArtifact}</span>
               </button>
             ) : null}
-            {run.checkpointId && onRollback ? (
+            {run.checkpointIncomplete ? (
+              <span className="chip">{t.undoIncomplete}</span>
+            ) : run.checkpointId && !run.rolledBackAt && onRollback ? (
               <button
                 type="button"
                 className="btn-ghost"
@@ -983,6 +985,7 @@ export function CodeWorkspace({
       worktree: effectiveWorktree ?? usedWorktree,
       permissionMode: resolvedPerm ?? usedPermission,
       checkpointId,
+      checkpointIncomplete: started.checkpointIncomplete,
       files: usedFiles,
       answer: "",
       thinking: [],
@@ -1160,6 +1163,8 @@ export function CodeWorkspace({
 
   const handleRollbackCheckpoint = async (run: AgentRunRecord) => {
     if (!dir || !run.checkpointId || rollingBackId) return;
+    if (run.checkpointIncomplete) return setActionError(t.undoIncomplete);
+    if (activeRunId) return setActionError(language === "ru" ? "Дождитесь завершения задачи." : "Wait for the task to finish.");
     setActionError("");
     setRollingBackId(run.id);
     try {

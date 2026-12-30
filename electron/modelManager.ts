@@ -26,7 +26,7 @@ export function isAllowedModelDownloadHost(hostname: string): boolean {
 export async function sha256File(filePath: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const hash = crypto.createHash("sha256");
-    const stream = fs.createReadStream(filePath);
+    const stream = fs.createReadStream(filePath, { highWaterMark: 2 * 1024 * 1024 });
     stream.on("data", (chunk) => hash.update(chunk));
     stream.on("end", () => resolve(hash.digest("hex")));
     stream.on("error", reject);
@@ -85,52 +85,66 @@ function regularFileSize(file: string) {
   }
 }
 
-// Identify local releases without hashing tens of GB every time the library opens.
-// This sample is only for version selection. A download must pass the full hash.
-function localRelease(file: string, item: ModelCatalogItem): "current" | "previous" | undefined {
-  const size = regularFileSize(file);
-  const info = item.releaseInfo;
-  if (size === undefined) return;
-  if (!info) return size === item.sizeBytes ? "current" : undefined;
-  if (size !== item.sizeBytes && size !== info.previousSizeBytes) return;
-  let fd: number | undefined;
-  try {
-    fd = fs.openSync(file, "r");
-    const sample = Buffer.alloc(1024);
-    const bytes = fs.readSync(fd, sample, 0, sample.length, info.headerOffset);
-    const hash = crypto.createHash("sha256").update(sample.subarray(0, bytes)).digest("hex");
-    if (size === item.sizeBytes && hash === info.headerSha256) return "current";
-    if (size === info.previousSizeBytes && hash === info.previousHeaderSha256) return "previous";
-  } catch {
-    // Leave unreadable files untouched.
-  } finally {
-    if (fd !== undefined) fs.closeSync(fd);
-  }
+function fileIdentity(file: string) {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false, bigint: true });
+  if (!stat?.isFile()) return;
+  return {
+    size: Number(stat.size),
+    key: [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":"),
+  };
 }
 
-function modelPaths(dir: string, item: ModelCatalogItem) {
-  const standard = path.join(dir, item.filename);
-  const versioned = standard.replace(/\.gguf$/i, `-${item.sha256.slice(0, 12)}.gguf`);
-  const previous = previousFilenames.get(item.filename);
-  const paths = [standard, versioned];
-  if (previous) paths.push(path.join(dir, previous));
-  let currentPath: string | undefined;
-  let previousPath: string | undefined;
-  for (const file of paths) {
-    const release = localRelease(file, item);
-    if (release === "current") {
-      currentPath = file;
-      break;
+// The full file digest is the release identifier. Share in-flight reads and
+// cache only in memory, invalidating a digest when the file changes.
+class LocalReleases {
+  private hashes = new Map<string, { key: string; digest: Promise<string> }>();
+
+  private async identify(file: string, item: ModelCatalogItem): Promise<string | undefined> {
+    try {
+      const before = fileIdentity(file);
+      if (!before) return;
+      const candidates = [item, ...(item.previousReleases ?? [])].filter((v) => v.sizeBytes === before.size);
+      if (!candidates.length) return;
+      let cached = this.hashes.get(file);
+      if (cached?.key !== before.key) {
+        cached = { key: before.key, digest: sha256File(file) };
+        this.hashes.set(file, cached);
+      }
+      const actual = await cached.digest;
+      if (fileIdentity(file)?.key !== before.key) return;
+      if (candidates.some((v) => v.sha256.toLowerCase() === actual)) return actual;
+    } catch {
+      this.hashes.delete(file);
+      // An unreadable file is never selected, replaced or removed.
     }
-    if (release === "previous") previousPath ??= file;
   }
-  // Unversioned partials cannot safely be associated with any release.
-  return {
-    installedPath: currentPath ?? previousPath,
-    previousRelease: !currentPath && !!previousPath,
-    finalPath: fs.existsSync(standard) ? versioned : standard,
-    partPath: `${standard}.${item.sha256}.part`,
-  };
+
+  async modelPaths(dir: string, item: ModelCatalogItem) {
+    const standard = path.join(dir, item.filename);
+    const versioned = (sha: string) => standard.replace(/\.gguf$/i, `-${sha.slice(0, 12)}.gguf`);
+    const previous = previousFilenames.get(item.filename);
+    const paths = new Set([standard, versioned(item.sha256)]);
+    for (const release of item.previousReleases ?? []) paths.add(versioned(release.sha256));
+    if (previous) paths.add(path.join(dir, previous));
+    let installedPath: string | undefined;
+    let localSha256: string | undefined;
+    for (const file of paths) {
+      const digest = await this.identify(file, item);
+      if (!digest) continue;
+      const current = digest === item.sha256.toLowerCase();
+      if (current || !installedPath) {
+        installedPath = file;
+        localSha256 = digest;
+      }
+      if (current) break;
+    }
+    return {
+      installedPath, localSha256,
+      previousRelease: !!localSha256 && localSha256 !== item.sha256.toLowerCase(),
+      finalPath: fs.existsSync(standard) ? versioned(item.sha256) : standard,
+      partPath: `${standard}.${item.sha256}.part`,
+    };
+  }
 }
 
 async function installVerified(partPath: string, finalPath: string) {
@@ -146,6 +160,7 @@ async function installVerified(partPath: string, finalPath: string) {
 }
 
 export class ModelDownloadManager {
+  private releases = new LocalReleases();
   private activeControllers = new Map<string, AbortController>();
   private progressState = new Map<string, ModelDownloadProgress>();
   private catalog: readonly ModelCatalogItem[];
@@ -160,22 +175,22 @@ export class ModelDownloadManager {
     return this.catalog;
   }
 
-  listStatuses(modelsDir: string): ModelItemStatus[] {
+  async listStatuses(modelsDir: string): Promise<ModelItemStatus[]> {
     const dir = modelsDir || defaultModelsDir();
-    return this.catalog.map((item) => {
-      const { installedPath, previousRelease, partPath } = modelPaths(dir, item);
+    return Promise.all(this.catalog.map(async (item) => {
+      const { installedPath, previousRelease, localSha256, partPath } = await this.releases.modelPaths(dir, item);
       const filename = installedPath ? path.basename(installedPath) : item.filename;
       return {
         ...item,
         llamaCmd: item.llamaCmd.replace(item.filename, filename),
         installed: !!installedPath,
-        previousRelease,
+        previousRelease, localSha256,
         localPath: installedPath,
         localSizeBytes: installedPath ? regularFileSize(installedPath) ?? 0 : 0,
         partialBytes: installedPath && !previousRelease ? 0 : regularFileSize(partPath) ?? 0,
         activeProgress: this.progressState.get(item.id),
       };
-    });
+    }));
   }
 
   async startDownload(
@@ -185,15 +200,15 @@ export class ModelDownloadManager {
   ): Promise<ModelDownloadProgress> {
     const item = this.catalog.find((m) => m.id === modelId);
     if (!item) throw new Error(`Unknown official model '${modelId}'`);
+    const dir = modelsDir || defaultModelsDir();
+    fs.mkdirSync(dir, { recursive: true, mode: 0o755 });
+    const { installedPath, previousRelease, finalPath, partPath } = await this.releases.modelPaths(dir, item);
+
+    // Another request may have started while verifying existing files.
     if (this.activeControllers.has(modelId)) {
       const cur = this.progressState.get(modelId);
       if (cur) return cur;
     }
-
-    const dir = modelsDir || defaultModelsDir();
-    fs.mkdirSync(dir, { recursive: true, mode: 0o755 });
-    const { installedPath, previousRelease, finalPath, partPath } = modelPaths(dir, item);
-
     if (installedPath && !previousRelease) {
       const doneEv: ModelDownloadProgress = {
         modelId,
@@ -354,11 +369,11 @@ export class ModelDownloadManager {
     return true;
   }
 
-  deleteModel(modelId: string, modelsDir: string, approvedPath?: string): boolean {
+  async deleteModel(modelId: string, modelsDir: string, approvedPath?: string): Promise<boolean> {
     const item = this.catalog.find((m) => m.id === modelId);
     if (!item) return false;
     const dir = modelsDir || defaultModelsDir();
-    const { installedPath, partPath } = modelPaths(dir, item);
+    const { installedPath, partPath } = await this.releases.modelPaths(dir, item);
     // A second copy may appear while the confirmation dialog is open.
     const target = installedPath ?? partPath;
     if (approvedPath !== undefined && approvedPath !== target) return false;

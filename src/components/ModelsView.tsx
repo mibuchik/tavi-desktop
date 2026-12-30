@@ -224,7 +224,7 @@ export function ModelsView({
         {copyFailed && <div role="alert" className="code-alert">{labels.copyFailed}</div>}
         <div className="models-grid">
           {!groups[filter].length && <div className="library-empty">
-            <HardDrive size={24} />{labels.empty}
+            <HardDrive size={24} />{models.length ? labels.empty : t.verifyingSha256}
             {filter !== "all" && <button type="button" className="btn-secondary" onClick={() => setFilter("all")}>{labels.all}</button>}
           </div>}
           {groups[filter].map((m) => {
@@ -304,8 +304,8 @@ export function ModelsView({
                       <div><dt>{labels.estimates}</dt><dd>{fitNote || m.speedLabel}</dd></div>
                       <div><dt>Hugging Face</dt><dd>{m.hfRepo}</dd></div>
                       <div><dt>SHA-256 · HF</dt><dd><code>{m.sha256}</code></dd></div>
-                      {m.previousRelease && m.releaseInfo && (
-                        <div><dt>{labels.previousLabel} · SHA-256</dt><dd><code>{m.releaseInfo.previousSha256}</code></dd></div>
+                      {m.previousRelease && m.localSha256 && (
+                        <div><dt>{labels.previousLabel} · SHA-256</dt><dd><code>{m.localSha256}</code></dd></div>
                       )}
                     </dl>
                     {m.previousRelease && (

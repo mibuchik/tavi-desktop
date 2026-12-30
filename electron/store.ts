@@ -101,109 +101,212 @@ export function defaultSettings(): AppSettings {
   };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function requireRecords(value: unknown): asserts value is Record<string, unknown>[] {
+  if (!Array.isArray(value) || !value.every(isRecord)) throw new Error("Invalid profile collection.");
+}
+
+function parseProfile(bytes: Buffer): PersistedData {
+  const json: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  if (!isRecord(json) || json.version !== 1 || !isRecord(json.settings)) throw new Error("Unsupported profile.");
+  if (json.threads === undefined && json.projects === undefined && json.codeSessions === undefined) {
+    throw new Error("Missing profile history.");
+  }
+  // Older profiles may omit optional sections. Never normalize malformed
+  // collections to empty arrays, which would silently discard their contents.
+  for (const key of ["threads", "projects", "codeSessions", "workspaceNotes", "sideQuestions", "automations"]) {
+    if (json[key] !== undefined) requireRecords(json[key]);
+  }
+  const parsed = json as Partial<PersistedData>;
+  for (const thread of parsed.threads ?? []) {
+    requireRecords(thread.messages);
+    if (typeof thread.id !== "string" || thread.messages.some(m => typeof m.content !== "string")) {
+      throw new Error("Invalid chat history.");
+    }
+  }
+  for (const session of [...(parsed.codeSessions ?? []), ...(parsed.automations ?? [])]) {
+    if (session.runs !== undefined) requireRecords(session.runs);
+  }
+  for (const project of parsed.projects ?? []) {
+    if (project.files !== undefined) requireRecords(project.files);
+  }
+  if (json.settings.externalProviders !== undefined) requireRecords(json.settings.externalProviders);
+  if (json.settings.recentWorkspaces !== undefined && !Array.isArray(json.settings.recentWorkspaces)) {
+    throw new Error("Invalid workspace list.");
+  }
+  if (json.approvedWorkspaces !== undefined && !isRecord(json.approvedWorkspaces)) {
+    throw new Error("Invalid workspace approvals.");
+  }
+  const mergedSettings: AppSettings = { ...defaultSettings(), ...(parsed.settings || {}) };
+  if (mergedSettings.skillsRegistryRepo) {
+    mergedSettings.skillsRegistryRepo = currentSkillsRepo(mergedSettings.skillsRegistryRepo);
+  }
+  // Migrate legacy default where workspaceDir was auto-filled with os.homedir() before user picked a folder
+  if (
+    mergedSettings.workspaceDir &&
+    path.resolve(mergedSettings.workspaceDir) === path.resolve(os.homedir()) &&
+    (!Array.isArray(mergedSettings.recentWorkspaces) || mergedSettings.recentWorkspaces.length === 0)
+  ) {
+    mergedSettings.workspaceDir = "";
+  }
+  const rawCodeSessions = Array.isArray(parsed.codeSessions) ? parsed.codeSessions : [];
+  const approvedWorkspaces: Record<string, string> = Object.create(null);
+  const recent = Array.isArray(mergedSettings.recentWorkspaces) ? mergedSettings.recentWorkspaces : [];
+  if (parsed.approvedWorkspaces && typeof parsed.approvedWorkspaces === "object") {
+    for (const [alias, canonical] of Object.entries(parsed.approvedWorkspaces)) {
+      if (typeof canonical === "string" && path.isAbsolute(alias) && path.isAbsolute(canonical)) approvedWorkspaces[alias] = canonical;
+    }
+  } else {
+    // Migrate only roots already recorded as selected, not paths saved in arbitrary sessions.
+    for (const dir of [mergedSettings.workspaceDir, ...recent]) {
+      try {
+        const canonical = canonicalWorkspace(dir);
+        approvedWorkspaces[dir] = canonical;
+        approvedWorkspaces[canonical] = canonical;
+      } catch { /* Ignore unavailable legacy directories. */ }
+    }
+  }
+  mergedSettings.workspaceDir = approvedWorkspaces[mergedSettings.workspaceDir] || "";
+  mergedSettings.recentWorkspaces = [...new Set(recent.map((dir) => approvedWorkspaces[dir]).filter(Boolean))];
+  const canonicalSavedRoot = (dir: string) => approvedWorkspaces[dir] || dir;
+  const sanitizedCodeSessions: CodeSession[] = rawCodeSessions.map(({ xallSessionId, ...sess }: CodeSession & { xallSessionId?: string }) => ({
+    ...sess,
+    cliSessionId: sess.cliSessionId ?? xallSessionId,
+    workspaceDir: canonicalSavedRoot(sess.workspaceDir),
+    runs: Array.isArray(sess.runs)
+      ? sess.runs.map((r) =>
+          r.status === "running"
+            ? { ...r, status: "error" as const, finishedAt: r.finishedAt || Date.now() }
+            : r,
+        )
+      : [],
+  }));
+  const rawAutomations = Array.isArray(parsed.automations) ? parsed.automations : [];
+  const sanitizedAutomations: AutomationRule[] = rawAutomations.map((rule) => ({
+    ...rule,
+    workspaceDir: canonicalSavedRoot(rule.workspaceDir),
+    lastStatus: rule.lastStatus === "running" ? "error" : rule.lastStatus,
+    runs: Array.isArray(rule.runs) ? rule.runs.slice(0, 10) : [],
+  }));
+  return {
+    version: 1,
+    settings: mergedSettings,
+    projects: Array.isArray(parsed.projects) ? parsed.projects : [],
+    threads: Array.isArray(parsed.threads) ? parsed.threads : [],
+    codeSessions: sanitizedCodeSessions,
+    sideQuestions: Array.isArray(parsed.sideQuestions)
+      ? parsed.sideQuestions.map((entry) => ({ ...entry, workspaceDir: canonicalSavedRoot(entry.workspaceDir) }))
+      : [],
+    workspaceNotes: Array.isArray(parsed.workspaceNotes)
+      ? parsed.workspaceNotes.map((entry) => ({ ...entry, workspaceDir: canonicalSavedRoot(entry.workspaceDir) }))
+      : [],
+    automations: sanitizedAutomations,
+    approvedWorkspaces,
+    gatewayApproval: parsed.gatewayApproval,
+  };
+}
+
+function readProfileFile(file: string): Buffer | undefined {
+  const info = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!info) return undefined;
+  if (!info.isFile()) throw new Error("Expected a regular profile file.");
+  return fs.readFileSync(file);
+}
+
+function writeProfileFile(file: string, bytes: Buffer): void {
+  const tmp = `${file}.tmp-${crypto.randomUUID()}`;
+  const fd = fs.openSync(tmp, "wx", 0o600);
+  try {
+    try {
+      fs.writeFileSync(fd, bytes);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    fs.rmSync(tmp, { force: true });
+    throw err;
+  }
+}
+
+function digest(bytes: Buffer | undefined): string | undefined {
+  return bytes && crypto.createHash("sha256").update(bytes).digest("hex");
+}
+
+export class ProfileRecoveryError extends Error {
+  constructor(readonly filePath: string, readonly backupAvailable: boolean, cause: unknown) {
+    super(`Unable to load the Tavi profile at ${filePath}. Saving is disabled.`, { cause });
+  }
+}
+
 export class DesktopStore {
   readonly filePath: string;
   private data: PersistedData;
+  private persistedDigest?: string;
 
   constructor(filePath?: string) {
     this.filePath = filePath || path.join(defaultDataDir(), "state.json");
-    this.data = this.load();
-    // Persist canonical root identities before a later launch can re-resolve legacy paths.
+    try {
+      const primary = readProfileFile(this.filePath);
+      if (primary === undefined) {
+        if (fs.lstatSync(this.filePath + ".bak", { throwIfNoEntry: false })) throw new Error("Missing primary profile.");
+        this.data = { version: 1, settings: defaultSettings(), projects: [], threads: [], codeSessions: [] };
+        return;
+      }
+      this.data = parseProfile(primary);
+      this.persistedDigest = digest(primary);
+    } catch (error) {
+      let backupAvailable = false;
+      try {
+        const backup = readProfileFile(this.filePath + ".bak");
+        if (backup) {
+          parseProfile(backup);
+          backupAvailable = true;
+        }
+      } catch { /* Never offer a damaged or inaccessible backup. */ }
+      throw new ProfileRecoveryError(this.filePath, backupAvailable, error);
+    }
     const migrated = migrateStoredModels(this.data);
-    if (migrated || (this.data.approvedWorkspaces && this.data.settings.workspaceDir)) this.persist();
+    // Save migrated root identities before legacy paths can be re-resolved.
+    if (migrated || (this.data.settings.workspaceDir && this.data.approvedWorkspaces)) this.persist();
   }
 
-  private load(): PersistedData {
-    const fallback: PersistedData = {
-      version: 1,
-      settings: defaultSettings(),
-      projects: [],
-      threads: [],
-      codeSessions: [],
-    };
-    if (!fs.existsSync(this.filePath)) {
-      return fallback;
+  /** Called only after a native recovery prompt, before opening any UI or running automations. */
+  static restoreBackup(filePath: string): string | undefined {
+    const backup = readProfileFile(filePath + ".bak");
+    if (!backup) throw new Error("No backup available.");
+    parseProfile(backup);
+    const primary = readProfileFile(filePath);
+    let archive: string | undefined;
+    if (primary) {
+      let valid = true;
+      try { parseProfile(primary); } catch { valid = false; }
+      if (valid) throw new Error("The profile is readable again. Reopen Tavi Desktop.");
+      archive = `${filePath}.damaged-${crypto.randomUUID()}`;
+      fs.writeFileSync(archive, primary, { flag: "wx", mode: 0o600, flush: true });
     }
-    try {
-      const parsed = JSON.parse(fs.readFileSync(this.filePath, "utf-8")) as Partial<PersistedData>;
-      const mergedSettings: AppSettings = { ...defaultSettings(), ...(parsed.settings || {}) };
-      if (mergedSettings.skillsRegistryRepo) {
-        mergedSettings.skillsRegistryRepo = currentSkillsRepo(mergedSettings.skillsRegistryRepo);
-      }
-      // Migrate legacy default where workspaceDir was auto-filled with os.homedir() before user picked a folder
-      if (
-        mergedSettings.workspaceDir &&
-        path.resolve(mergedSettings.workspaceDir) === path.resolve(os.homedir()) &&
-        (!Array.isArray(mergedSettings.recentWorkspaces) || mergedSettings.recentWorkspaces.length === 0)
-      ) {
-        mergedSettings.workspaceDir = "";
-      }
-      const rawCodeSessions = Array.isArray(parsed.codeSessions) ? parsed.codeSessions : [];
-      const approvedWorkspaces: Record<string, string> = Object.create(null);
-      const recent = Array.isArray(mergedSettings.recentWorkspaces) ? mergedSettings.recentWorkspaces : [];
-      if (parsed.approvedWorkspaces && typeof parsed.approvedWorkspaces === "object") {
-        for (const [alias, canonical] of Object.entries(parsed.approvedWorkspaces)) {
-          if (typeof canonical === "string" && path.isAbsolute(alias) && path.isAbsolute(canonical)) approvedWorkspaces[alias] = canonical;
-        }
-      } else {
-        // Migrate only roots already recorded as selected, not paths saved in arbitrary sessions.
-        for (const dir of [mergedSettings.workspaceDir, ...recent]) {
-          try {
-            const canonical = canonicalWorkspace(dir);
-            approvedWorkspaces[dir] = canonical;
-            approvedWorkspaces[canonical] = canonical;
-          } catch { /* Ignore unavailable legacy directories. */ }
-        }
-      }
-      mergedSettings.workspaceDir = approvedWorkspaces[mergedSettings.workspaceDir] || "";
-      mergedSettings.recentWorkspaces = [...new Set(recent.map((dir) => approvedWorkspaces[dir]).filter(Boolean))];
-      const canonicalSavedRoot = (dir: string) => approvedWorkspaces[dir] || dir;
-      const sanitizedCodeSessions: CodeSession[] = rawCodeSessions.map(({ xallSessionId, ...sess }: CodeSession & { xallSessionId?: string }) => ({
-        ...sess,
-        cliSessionId: sess.cliSessionId ?? xallSessionId,
-        workspaceDir: canonicalSavedRoot(sess.workspaceDir),
-        runs: Array.isArray(sess.runs)
-          ? sess.runs.map((r) =>
-              r.status === "running"
-                ? { ...r, status: "error" as const, finishedAt: r.finishedAt || Date.now() }
-                : r,
-            )
-          : [],
-      }));
-      const rawAutomations = Array.isArray(parsed.automations) ? parsed.automations : [];
-      const sanitizedAutomations: AutomationRule[] = rawAutomations.map((rule) => ({
-        ...rule,
-        workspaceDir: canonicalSavedRoot(rule.workspaceDir),
-        lastStatus: rule.lastStatus === "running" ? "error" : rule.lastStatus,
-        runs: Array.isArray(rule.runs) ? rule.runs.slice(0, 10) : [],
-      }));
-      return {
-        version: 1,
-        settings: mergedSettings,
-        projects: Array.isArray(parsed.projects) ? parsed.projects : [],
-        threads: Array.isArray(parsed.threads) ? parsed.threads : [],
-        codeSessions: sanitizedCodeSessions,
-        sideQuestions: Array.isArray(parsed.sideQuestions)
-          ? parsed.sideQuestions.map((entry) => ({ ...entry, workspaceDir: canonicalSavedRoot(entry.workspaceDir) }))
-          : [],
-        workspaceNotes: Array.isArray(parsed.workspaceNotes)
-          ? parsed.workspaceNotes.map((entry) => ({ ...entry, workspaceDir: canonicalSavedRoot(entry.workspaceDir) }))
-          : [],
-        automations: sanitizedAutomations,
-        approvedWorkspaces,
-        gatewayApproval: parsed.gatewayApproval,
-      };
-    } catch {
-      return fallback;
-    }
+    if (digest(readProfileFile(filePath)) !== digest(primary)) throw new Error("Profile changed during recovery.");
+    writeProfileFile(filePath, backup);
+    return archive;
   }
 
   private persist(): void {
-    const dir = path.dirname(this.filePath);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const tmp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
-    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), { encoding: "utf-8", mode: 0o600, flag: "wx" });
-    fs.renameSync(tmp, this.filePath);
+    fs.mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
+    const previous = readProfileFile(this.filePath);
+    if (digest(previous) !== this.persistedDigest) {
+      throw new Error("Profile changed on disk. Reopen Tavi Desktop before saving.");
+    }
+    const next = Buffer.from(JSON.stringify(this.data, null, 2));
+    if (previous?.equals(next)) return;
+    // The previous bytes passed validation on load or on a prior save.
+    parseProfile(next);
+    writeProfileFile(this.filePath + ".bak", previous ?? next);
+    writeProfileFile(this.filePath, next);
+    this.persistedDigest = digest(next);
   }
 
   getSettings(): AppSettings {
